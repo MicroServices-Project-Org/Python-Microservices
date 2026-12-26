@@ -373,7 +373,7 @@ Index: products
 ### Order Service
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/orders` | Place a new order |
+| `POST` | `/api/orders` | Place a new order (optional `Idempotency-Key` header makes repeats safe) |
 | `GET` | `/api/orders` | List all orders |
 | `GET` | `/api/orders/{order_id}` | Get by ID |
 | `GET` | `/api/orders/user/{email}` | Orders by customer |
@@ -612,9 +612,9 @@ curl -X POST http://localhost:9000/api/orders \
 
 | Service | Language | Tests | Covers |
 |---|---|---|---|
-| API Gateway | Python | 31 | Routing, proxying, JWT |
+| API Gateway | Python | 47 | Routing, proxying, JWT |
 | Product Service | Python | 22 | CRUD, search, Kafka publishing |
-| Order Service | Python | 97 | Order creation, stock reservation, unfinished-order cleanup, cancellation, outbox, circuit breaker |
+| Order Service | Python | 110 | Order creation, idempotency keys, stock reservation, unfinished-order cleanup, cancellation, outbox, circuit breaker |
 | Inventory Service | Python | 68 | CRUD, stock check, reduce, restock, order reservations, restock on cancel (Kafka, idempotent) |
 | Notification Service | Python | 47 | Email templates, SMTP, Kafka routing |
 | AI Service | Python | 89 | All 3 LLM providers, 4 AI features, LLM output validation, Redis cache |
@@ -834,6 +834,8 @@ A `POST /api/orders` produces ~18 spans across api-gateway, order-service, and i
 | AI Service | [`ai-service/ai-docs.md`](ai-service/ai-docs.md) |
 | API Gateway | [`api-gateway/gw-docs.md`](api-gateway/gw-docs.md) |
 | Search Service | [`search-service/search-service-docs.md`](search-service/search-service-docs.md) |
+
+See also [`LEARNINGS.md`](LEARNINGS.md): what broke, why, and how it was fixed, with interview practice questions.
 
 ---
 
