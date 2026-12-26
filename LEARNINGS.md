@@ -30,7 +30,7 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Q: What does a timeout tell you?** Nothing about the result: the request may have succeeded. So treat it as "unknown", never as "failed".
 
-## 3. Idempotency: making retries safe (#15 and #16)
+## 3. Idempotency: making retries safe (#15 and #16, PRs #45 and #46)
 
 - **Problem:** the gateway gave up after 10s, but the order still went through. Trying again created two confirmed orders and took the stock twice.
 - **Fix, client to order-service:** an `Idempotency-Key` header. The key is saved in the same transaction as the order, with a hash of the request.
@@ -43,7 +43,7 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Q: A release arrives before the delayed reservation?** The release leaves a marker, so the late reservation gets a 409. An advisory lock per order stops the two from overlapping.
 
-## 4. Timeouts must shrink as you go deeper (#16)
+## 4. Timeouts must shrink as you go deeper (#16, PR #46)
 
 - **Problem:** the gateway waited 10s, but order-service could spend about 50s retrying behind it.
 - **Fix:** one 8s deadline shared by all of an order's inventory calls, so order-service answers first.
