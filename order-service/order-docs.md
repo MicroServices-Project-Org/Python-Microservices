@@ -121,13 +121,28 @@ Client → POST /api/orders
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/orders` | Place a new order |
+| `POST` | `/api/orders` | Place a new order (optional `Idempotency-Key` header) |
 | `GET` | `/api/orders` | Get all orders |
 | `GET` | `/api/orders/{order_id}` | Get order by ID |
 | `GET` | `/api/orders/user/{email}` | Get orders by customer email |
 | `PATCH` | `/api/orders/{order_id}/status` | Update order status |
 | `PATCH` | `/api/orders/{order_id}/cancel` | Cancel an order |
 | `GET` | `/health` | Health check |
+
+### Repeating an order safely
+
+Send a unique `Idempotency-Key` header (e.g. a UUID, up to 255 characters) with each new order, and reuse it when trying the same order again:
+
+| Same key again, and the original order is... | Response |
+|---|---|
+| Confirmed, shipped, or delivered | 201 with the original order |
+| Still `PENDING` | 409, try again shortly with the same key |
+| `CANCELLED` | 409, use a new key to order again |
+| Different from this request (other items, customer, ...) | 422 |
+
+If the original request was rejected before an order was saved (e.g. out of stock), the key is still unused and can be sent again. Without the header, every request creates a new order.
+
+All inventory calls for one order share an 8s limit (`INVENTORY_DEADLINE_SECONDS`), so the client gets a 503 from order-service instead of a 504 from the gateway, which gives up after 10s.
 
 ---
 

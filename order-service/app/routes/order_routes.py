@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, status
+from typing import Optional
+from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.schemas.order import OrderCreate, OrderResponse, OrderStatusUpdate
@@ -7,8 +8,15 @@ from app.services import order_service
 router = APIRouter()
 
 @router.post("", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
-async def create_order(payload: OrderCreate, db: AsyncSession = Depends(get_db)):
-    return await order_service.create_order(payload, db)
+async def create_order(
+    payload: OrderCreate,
+    db: AsyncSession = Depends(get_db),
+    idempotency_key: Optional[str] = Header(
+        None, min_length=1, max_length=255,
+        description="Unique per order. Repeating a request with the same key returns the original order.",
+    ),
+):
+    return await order_service.create_order(payload, db, idempotency_key)
 
 @router.get("", response_model=list[OrderResponse])
 async def get_all_orders(db: AsyncSession = Depends(get_db)):

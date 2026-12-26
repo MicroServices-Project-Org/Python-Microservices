@@ -1,13 +1,18 @@
+import asyncio
+import hashlib
 import json
 import logging
 import uuid
 from datetime import datetime, timezone
+from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import selectinload
 from fastapi import HTTPException, status
 from app.models.order import Order, OrderItem, OrderStatus
 from app.models.outbox import Outbox
+from app.models.idempotency import OrderIdempotencyKey
 from app.schemas.order import OrderCreate, OrderStatusUpdate
 from app.clients import inventory_client
 from app.config import settings
@@ -67,17 +72,61 @@ async def _finish_pending_order(order: Order, new_status: OrderStatus, db: Async
     return True
 
 
-async def create_order(data: OrderCreate, db: AsyncSession) -> Order:
+def _request_hash(data: OrderCreate) -> str:
+    return hashlib.sha256(data.model_dump_json().encode()).hexdigest()
+
+
+async def _find_original_order(key: str, data: OrderCreate, db: AsyncSession) -> Optional[Order]:
+    """
+    Return the order already created with this Idempotency-Key, or None if the key is new.
+    Raises if the key can't be answered with a confirmed order.
+    """
+    result = await db.execute(select(OrderIdempotencyKey).where(OrderIdempotencyKey.key == key))
+    saved = result.scalar_one_or_none()
+    if saved is None:
+        return None
+    if saved.request_hash != _request_hash(data):
+        raise HTTPException(
+            status_code=422,
+            detail="This Idempotency-Key was already used for a different order",
+        )
+    order = await get_order(str(saved.order_id), db)
+    if order.status == OrderStatus.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order {order.order_number} is still being processed. Try again shortly with the same key.",
+        )
+    if order.status == OrderStatus.CANCELLED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order {order.order_number} was cancelled. Use a new Idempotency-Key to order again.",
+        )
+    return order
+
+
+async def create_order(
+    data: OrderCreate, db: AsyncSession, idempotency_key: Optional[str] = None
+) -> Order:
+    # Before the stock check: the original order may have taken the last item
+    if idempotency_key:
+        original = await _find_original_order(idempotency_key, data, db)
+        if original:
+            return original
+
+    # Shared by both inventory steps, so we answer before the gateway gives up on us
+    deadline = asyncio.get_running_loop().time() + settings.INVENTORY_DEADLINE_SECONDS
+
     # Step 1 — Check stock for all items
     for item in data.items:
         try:
-            in_stock = await inventory_client.check_stock(item.product_id, item.quantity)
+            async with asyncio.timeout_at(deadline):
+                in_stock = await inventory_client.check_stock(item.product_id, item.quantity)
         except HTTPException:
             raise
         except Exception:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Inventory service unavailable after retries",
+                detail="Inventory service unavailable, order not placed",
             )
         if not in_stock:
             raise HTTPException(
@@ -115,6 +164,18 @@ async def create_order(data: OrderCreate, db: AsyncSession) -> Order:
     await db.flush()
     await db.refresh(order, ["items"])
 
+    if idempotency_key:
+        # Saved with the order. If a request with the same key is saving its order right now,
+        # this waits for it, inserts nothing, and we return that order instead.
+        claimed = await db.execute(
+            pg_insert(OrderIdempotencyKey)
+            .values(key=idempotency_key, request_hash=_request_hash(data), order_id=order.id)
+            .on_conflict_do_nothing()
+            .returning(OrderIdempotencyKey.key)
+        )
+        if claimed.scalar_one_or_none() is None:
+            await db.rollback()
+            return await _find_original_order(idempotency_key, data, db)
     await db.commit()
 
     # Step 5 — Reserve stock for the whole order
@@ -123,9 +184,10 @@ async def create_order(data: OrderCreate, db: AsyncSession) -> Order:
         detail=f"Order {order.order_number} could not be confirmed. Check its status before trying again.",
     )
     try:
-        await inventory_client.reserve_stock(
-            order.order_number, [(i.product_id, i.quantity) for i in data.items]
-        )
+        async with asyncio.timeout_at(deadline):
+            await inventory_client.reserve_stock(
+                order.order_number, [(i.product_id, i.quantity) for i in data.items]
+            )
     except HTTPException:
         # Refused, so no stock was taken
         await _finish_pending_order(order, OrderStatus.CANCELLED, db)

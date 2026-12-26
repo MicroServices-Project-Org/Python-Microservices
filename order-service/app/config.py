@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     # Inventory Service
     INVENTORY_SERVICE_URL: str = "http://localhost:8003"
+    # Total time one order may spend on inventory calls, retries included.
+    # Keep it below the gateway's 10s read timeout (TIMEOUT in api-gateway/app/main.py)
+    INVENTORY_DEADLINE_SECONDS: float = 8
 
     # Kafka
     KAFKA_BOOTSTRAP_SERVERS: str = "localhost:9092"
@@ -25,7 +28,7 @@ class Settings(BaseSettings):
     OUTBOX_RETENTION_DAYS: int = 7
 
     # Orders still PENDING after the timeout are cancelled and their stock released.
-    # Keep the timeout longer than the slowest order request (~50s with inventory retries)
+    # Keep the timeout longer than INVENTORY_DEADLINE_SECONDS, plus time for the database
     PENDING_ORDER_TIMEOUT_SECONDS: int = 120
     PENDING_ORDER_POLL_INTERVAL_SECONDS: int = 15
 

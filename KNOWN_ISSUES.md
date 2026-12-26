@@ -6,15 +6,7 @@ Open bugs and code/doc mismatches come first, then fixed issues, then the infras
 
 Found during a full end-to-end run (all 7 services plus infra, through the gateway with a Keycloak token) and two live Kafka-outage tests on 2026-09-26.
 
-Issues 16 and 17 were found by code review and reproduced on the Compose stack on 2026-12-26.
-
-## 16. A slow order can time out at the gateway but still go through
-
-The gateway gives up after 10s (`TIMEOUT` in `api-gateway/app/main.py`), while order-service can spend up to ~50s retrying inventory. The client gets a 504, but the order may still be confirmed, so trying again can create a second order.
-
-**Reproduced:** with the product's inventory row locked for 12s, `POST :9000/api/orders` returned 504 after 10.1s. Sending it again returned 201, leaving two `CONFIRMED` orders and the stock taken twice (10 → 6 for a quantity of 2).
-
-**Fix:** accept an `Idempotency-Key` header on `POST /api/orders` and return the existing order for a repeated key. Also cap order-service's total retry time below the gateway timeout.
+Issue 17 was found by code review and reproduced on the Compose stack on 2026-12-26.
 
 ## 17. Setting an order's status to CANCELLED doesn't restock
 
@@ -48,6 +40,7 @@ The gateway gives up after 10s (`TIMEOUT` in `api-gateway/app/main.py`), while o
 | 13 | Nothing published `inventory-low`, but notification-service consumed it and the docs described low-stock alerts (README said inventory produced it, CLAUDE.md said AI). Feature removed: the consumer, email template, setting, and tests, plus the docs | #39 |
 | 14 | `reduce_stock` and `restock` in inventory-service read the quantity, then wrote it back, so concurrent orders could oversell the last item or overwrite each other. Both are now a single atomic `UPDATE` | #44 |
 | 15 | Orders were confirmed even when the stock reduction failed, and a failed commit or crash could lose stock. Orders are now saved as `PENDING`, stock is reserved for the whole order in one idempotent call, and only then are they `CONFIRMED`. A background job releases the stock of orders left `PENDING` | #45 |
+| 16 | A slow order could time out at the gateway (504 after 10s) but still go through, so trying again created a second order. `POST /api/orders` now accepts an `Idempotency-Key` header that returns the original order, and order-service spends at most 8s on inventory calls, so it answers before the gateway gives up | _PR pending_ |
 | — | All six `app/config.py` typed `model_config` as pydantic's `ConfigDict` instead of `SettingsConfigDict` (Pylance errors, no runtime effect) | #30 |
 | — | Groq retired `llama-3.3-70b-versatile` (404 `model_not_found`). Default switched to `openai/gpt-oss-120b` | #29 |
 | — | Keycloak healthcheck never passed (no `curl` in image, wrong port, health endpoints disabled) | #26 |
