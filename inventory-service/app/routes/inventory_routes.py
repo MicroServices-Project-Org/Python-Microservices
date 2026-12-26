@@ -3,7 +3,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.schemas.inventory import (
     InventoryCreate, InventoryUpdate, InventoryResponse,
-    StockReduceRequest, StockRestockRequest
+    StockReduceRequest, StockRestockRequest,
+    ReservationRequest, ReservationResponse
 )
 from app.services import inventory_service
 
@@ -12,6 +13,18 @@ router = APIRouter()
 @router.post("", response_model=InventoryResponse, status_code=status.HTTP_201_CREATED)
 async def create_inventory(payload: InventoryCreate, db: AsyncSession = Depends(get_db)):
     return await inventory_service.create_inventory(payload, db)
+
+@router.post("/reservations", response_model=ReservationResponse)
+async def reserve_order(payload: ReservationRequest, db: AsyncSession = Depends(get_db)):
+    items = [(i.product_id, i.quantity) for i in payload.items]
+    changed = await inventory_service.reserve_order(payload.order_number, items, db)
+    return ReservationResponse(order_number=payload.order_number, changed=changed)
+
+@router.post("/reservations/release", response_model=ReservationResponse)
+async def release_order(payload: ReservationRequest, db: AsyncSession = Depends(get_db)):
+    items = [(i.product_id, i.quantity) for i in payload.items]
+    changed = await inventory_service.release_order(payload.order_number, items, db)
+    return ReservationResponse(order_number=payload.order_number, changed=changed)
 
 @router.get("", response_model=list[InventoryResponse])
 async def get_all_inventory(db: AsyncSession = Depends(get_db)):

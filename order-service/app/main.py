@@ -6,6 +6,7 @@ from app.database import engine, Base
 from app.routes.order_routes import router as order_router
 from app.kafka.producer import start_producer, stop_producer
 from app.services.outbox_worker import start_outbox_worker
+from app.services.pending_orders import start_pending_order_job
 from prometheus_fastapi_instrumentator import Instrumentator
 from app.logging_config import setup_logging
 from app.tracing_config import setup_tracing
@@ -26,17 +27,18 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"⚠️  Kafka unavailable — outbox worker will start the producer when Kafka is back: {e}")
 
-    # Start outbox worker as background task
-    outbox_task = asyncio.create_task(start_outbox_worker())
+    # Start background tasks: outbox publishing, and cleanup of unfinished orders
+    tasks = [
+        asyncio.create_task(start_outbox_worker()),
+        asyncio.create_task(start_pending_order_job()),
+    ]
 
     yield
 
     # Shutdown
-    outbox_task.cancel()
-    try:
-        await outbox_task
-    except asyncio.CancelledError:
-        pass
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
     await stop_producer()
     await engine.dispose()
     print("🔌 Order service shutdown complete")

@@ -1,4 +1,5 @@
 import json
+import httpx
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -8,8 +9,10 @@ from app.services.order_service import (
     create_order, get_order, get_all_orders,
     get_orders_by_email, update_order_status, cancel_order
 )
+from app.clients.circuit_breaker import CircuitBreakerError
 from app.schemas.order import OrderCreate, OrderItemCreate, OrderStatusUpdate
-from app.models.order import OrderStatus
+from app.models.order import Order, OrderStatus
+from app.models.outbox import Outbox
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -43,7 +46,12 @@ def make_mock_db():
     db.flush = AsyncMock()
     db.refresh = AsyncMock()
     db.delete = AsyncMock()
+    # create_order re-reads the status under a row lock before changing it
+    db.execute = AsyncMock(return_value=MagicMock(scalar_one=MagicMock(return_value=OrderStatus.PENDING)))
     return db
+
+def added(db, model):
+    return [c.args[0] for c in db.add.call_args_list if isinstance(c.args[0], model)]
 
 SAMPLE_ORDER = OrderCreate(
     customer_name="Yash Vyas",
@@ -91,7 +99,7 @@ async def test_create_order_success():
     db.refresh = mock_refresh
 
     with patch("app.services.order_service.inventory_client.check_stock", AsyncMock(return_value=True)), \
-         patch("app.services.order_service.inventory_client.reduce_stock", AsyncMock(return_value=True)):
+         patch("app.services.order_service.inventory_client.reserve_stock", AsyncMock(return_value=None)):
         result = await create_order(SAMPLE_ORDER, db)
 
     db.add.assert_called()
@@ -108,7 +116,7 @@ async def test_create_order_calculates_total_correctly():
     db.refresh = mock_refresh
 
     with patch("app.services.order_service.inventory_client.check_stock", AsyncMock(return_value=True)), \
-         patch("app.services.order_service.inventory_client.reduce_stock", AsyncMock(return_value=True)):
+         patch("app.services.order_service.inventory_client.reserve_stock", AsyncMock(return_value=None)):
         result = await create_order(SAMPLE_ORDER, db)
 
     assert result.total_amount == 1999.98
@@ -126,7 +134,7 @@ async def test_create_order_multi_item_total():
     db.refresh = mock_refresh
 
     with patch("app.services.order_service.inventory_client.check_stock", AsyncMock(return_value=True)), \
-         patch("app.services.order_service.inventory_client.reduce_stock", AsyncMock(return_value=True)):
+         patch("app.services.order_service.inventory_client.reserve_stock", AsyncMock(return_value=None)):
         result = await create_order(SAMPLE_ORDER_MULTI, db)
 
     # 2 * 999.99 + 1 * 249.99 = 2249.97
@@ -154,7 +162,7 @@ async def test_create_order_checks_all_items():
     db.refresh = mock_refresh
 
     with patch("app.services.order_service.inventory_client.check_stock", check_mock), \
-         patch("app.services.order_service.inventory_client.reduce_stock", AsyncMock(return_value=True)):
+         patch("app.services.order_service.inventory_client.reserve_stock", AsyncMock(return_value=None)):
         await create_order(SAMPLE_ORDER_MULTI, db)
 
     assert check_mock.call_count == 2
@@ -174,9 +182,9 @@ async def test_create_order_stops_on_first_out_of_stock():
     assert check_mock.call_count == 1
 
 @pytest.mark.asyncio
-async def test_create_order_reduces_stock_for_all_items():
+async def test_create_order_reserves_all_items_in_one_call():
     db = make_mock_db()
-    reduce_mock = AsyncMock(return_value=True)
+    reserve_mock = AsyncMock(return_value=None)
 
     async def mock_refresh(obj, attrs=None):
         if hasattr(obj, 'items'):
@@ -187,10 +195,10 @@ async def test_create_order_reduces_stock_for_all_items():
     db.refresh = mock_refresh
 
     with patch("app.services.order_service.inventory_client.check_stock", AsyncMock(return_value=True)), \
-         patch("app.services.order_service.inventory_client.reduce_stock", reduce_mock):
-        await create_order(SAMPLE_ORDER_MULTI, db)
+         patch("app.services.order_service.inventory_client.reserve_stock", reserve_mock):
+        order = await create_order(SAMPLE_ORDER_MULTI, db)
 
-    assert reduce_mock.call_count == 2
+    reserve_mock.assert_awaited_once_with(order.order_number, [("prod-001", 2), ("prod-002", 1)])
 
 @pytest.mark.asyncio
 async def test_create_order_saves_event_to_outbox():
@@ -207,7 +215,7 @@ async def test_create_order_saves_event_to_outbox():
     db.refresh = mock_refresh
 
     with patch("app.services.order_service.inventory_client.check_stock", AsyncMock(return_value=True)), \
-         patch("app.services.order_service.inventory_client.reduce_stock", AsyncMock(return_value=True)):
+         patch("app.services.order_service.inventory_client.reserve_stock", AsyncMock(return_value=None)):
         await create_order(SAMPLE_ORDER, db)
 
     # Among all the db.add() calls (Order, OrderItems, Outbox), find the Outbox one.
@@ -239,7 +247,7 @@ async def test_create_order_generates_unique_order_number():
     db2.refresh = mock_refresh
 
     with patch("app.services.order_service.inventory_client.check_stock", AsyncMock(return_value=True)), \
-         patch("app.services.order_service.inventory_client.reduce_stock", AsyncMock(return_value=True)):
+         patch("app.services.order_service.inventory_client.reserve_stock", AsyncMock(return_value=None)):
         order1 = await create_order(SAMPLE_ORDER, db1)
         order2 = await create_order(SAMPLE_ORDER, db2)
 
@@ -257,10 +265,105 @@ async def test_create_order_status_is_confirmed():
     db.refresh = mock_refresh
 
     with patch("app.services.order_service.inventory_client.check_stock", AsyncMock(return_value=True)), \
-         patch("app.services.order_service.inventory_client.reduce_stock", AsyncMock(return_value=True)):
+         patch("app.services.order_service.inventory_client.reserve_stock", AsyncMock(return_value=None)):
         result = await create_order(SAMPLE_ORDER, db)
 
     assert result.status == OrderStatus.CONFIRMED
+
+
+# ─── create_order: reservation outcomes ──────────────────────────────────────
+
+def patch_inventory(reserve):
+    return patch.multiple("app.services.order_service.inventory_client",
+                          check_stock=AsyncMock(return_value=True), reserve_stock=reserve)
+
+@pytest.mark.asyncio
+async def test_create_order_commits_pending_order_before_reserving():
+    # A crash after the reservation must leave a row for the recovery job to find
+    db = make_mock_db()
+
+    async def reserve(order_number, items):
+        db.commit.assert_awaited_once()
+        assert added(db, Order)[0].status == OrderStatus.PENDING
+        assert added(db, Outbox) == []
+
+    with patch_inventory(reserve):
+        order = await create_order(SAMPLE_ORDER, db)
+    assert order.status == OrderStatus.CONFIRMED
+    assert db.commit.await_count == 2  # committed here, not after the response is sent
+
+@pytest.mark.asyncio
+async def test_create_order_rejected_reservation_cancels_order_without_event():
+    db = make_mock_db()
+    rejected = AsyncMock(side_effect=HTTPException(status_code=400, detail="Insufficient stock"))
+
+    with patch_inventory(rejected), pytest.raises(HTTPException) as exc:
+        await create_order(SAMPLE_ORDER_MULTI, db)
+    assert exc.value.status_code == 400
+    assert added(db, Order)[0].status == OrderStatus.CANCELLED
+    assert added(db, Outbox) == []
+    assert db.commit.await_count == 2
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [httpx.ReadTimeout("slow"), httpx.ConnectError("down"), CircuitBreakerError("open")])
+async def test_create_order_unknown_reservation_result_stays_pending(error):
+    # Inventory may have taken the stock, so the recovery job has to release it
+    db = make_mock_db()
+
+    with patch_inventory(AsyncMock(side_effect=error)), pytest.raises(HTTPException) as exc:
+        await create_order(SAMPLE_ORDER, db)
+    assert exc.value.status_code == 503
+    order = added(db, Order)[0]
+    assert order.status == OrderStatus.PENDING
+    assert order.order_number in exc.value.detail
+    assert added(db, Outbox) == []
+
+@pytest.mark.asyncio
+async def test_create_order_failed_confirmation_returns_503():
+    db = make_mock_db()
+    db.commit = AsyncMock(side_effect=[None, ConnectionError("db down")])
+
+    with patch_inventory(AsyncMock(return_value=None)), pytest.raises(HTTPException) as exc:
+        await create_order(SAMPLE_ORDER, db)
+    assert exc.value.status_code == 503
+    db.rollback.assert_awaited()
+
+@pytest.mark.asyncio
+async def test_create_order_not_confirmed_if_recovery_job_cancelled_it_first():
+    db = make_mock_db()
+    db.execute.return_value.scalar_one.return_value = OrderStatus.CANCELLED
+
+    with patch_inventory(AsyncMock(return_value=None)), pytest.raises(HTTPException) as exc:
+        await create_order(SAMPLE_ORDER, db)
+    assert exc.value.status_code == 503
+    assert added(db, Outbox) == []
+
+
+# ─── PENDING orders belong to create_order and the recovery job ──────────────
+
+def db_returning(order):
+    db = make_mock_db()
+    db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=order)))
+    return db
+
+@pytest.mark.asyncio
+async def test_cancel_pending_order_raises_400():
+    db = db_returning(make_mock_order(status=OrderStatus.PENDING))
+    with pytest.raises(HTTPException) as exc:
+        await cancel_order(str(uuid4()), db)
+    assert exc.value.status_code == 400
+    db.add.assert_not_called()  # its stock may not be reserved, so nothing may restock it
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current,new", [
+    (OrderStatus.PENDING, OrderStatus.SHIPPED), (OrderStatus.CONFIRMED, OrderStatus.PENDING),
+])
+async def test_update_status_cannot_enter_or_leave_pending(current, new):
+    order = make_mock_order(status=current)
+    with pytest.raises(HTTPException) as exc:
+        await update_order_status(str(uuid4()), OrderStatusUpdate(status=new), db_returning(order))
+    assert exc.value.status_code == 400
+    assert order.status == current
 
 
 # ─── get_order ───────────────────────────────────────────────────────────────

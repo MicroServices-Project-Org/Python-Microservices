@@ -190,6 +190,8 @@ Table: inventory_transactions
 | `POST` | `/api/inventory` | Add inventory item |
 | `PATCH` | `/api/inventory/{product_id}/reduce` | Reduce stock |
 | `PATCH` | `/api/inventory/{product_id}/restock` | Restock item |
+| `POST` | `/api/inventory/reservations` | Reserve stock for a whole order (all or nothing) |
+| `POST` | `/api/inventory/reservations/release` | Give back an unconfirmed order's stock |
 
 ---
 

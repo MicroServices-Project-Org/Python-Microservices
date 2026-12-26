@@ -271,7 +271,7 @@ Business errors like `HTTPException(404)` (product not found) do not count as ci
 
 **Circuit breakers prevent cascading failures.** Without the breaker, a down Inventory Service causes the Order Service to become unresponsive (all threads waiting on timeouts). With the breaker, failures are instant after the threshold.
 
-**Don't retry non-idempotent operations.** `check_stock` (read) is safe to retry. `reduce_stock` (write) is not — retrying could reduce stock twice. Only reads get the retry decorator.
+**Don't retry non-idempotent operations.** `check_stock` (read) is safe to retry. `reserve_stock` (write) is safe only because inventory takes the stock once per `order_number`. A write without a key like that must not be retried.
 
 **Build your own circuit breaker when libraries fail.** pybreaker's async support is broken. A custom implementation in ~80 lines works perfectly with native async/await and has no external dependencies.
 

@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     OUTBOX_POLL_INTERVAL_SECONDS: int = 5
     OUTBOX_RETENTION_DAYS: int = 7
 
+    # Orders still PENDING after the timeout are cancelled and their stock released.
+    # Keep the timeout longer than the slowest order request (~50s with inventory retries)
+    PENDING_ORDER_TIMEOUT_SECONDS: int = 120
+    PENDING_ORDER_POLL_INTERVAL_SECONDS: int = 15
+
     @property
     def DATABASE_URL(self) -> str:
         return (

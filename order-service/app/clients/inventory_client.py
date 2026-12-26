@@ -40,17 +40,22 @@ async def _raw_check_stock(product_id: str, quantity: int) -> bool:
         return result
 
 
-async def _raw_reduce_stock(product_id: str, quantity: int) -> bool:
-    """Raw HTTP call to reduce stock."""
+async def _raw_reservation_call(path: str, order_number: str, items: list[tuple[str, int]]) -> None:
     async with get_client() as client:
-        print(f"📡 Reducing stock: {product_id} (qty: {quantity})")
-        response = await client.patch(
-            f"/api/inventory/{product_id}/reduce",
-            json={"quantity": quantity},
+        response = await client.post(
+            path,
+            json={
+                "order_number": order_number,
+                "items": [{"product_id": p, "quantity": q} for p, q in items],
+            },
         )
-        response.raise_for_status()
-        print(f"✅ Stock reduced: {product_id} by {quantity}")
-        return True
+    if response.is_client_error:
+        try:
+            detail = response.json()["detail"]
+        except (ValueError, KeyError, TypeError):
+            detail = "Inventory service rejected the request"
+        raise HTTPException(status_code=response.status_code, detail=detail)
+    response.raise_for_status()
 
 
 # ─── Retry callback ──────────────────────────────────────────────────────────
@@ -95,19 +100,33 @@ async def check_stock(product_id: str, quantity: int) -> bool:
         raise  # Let tenacity retry — if all retries exhausted, outer handler catches
 
 
-# ─── Reduce Stock (Circuit Breaker + Timeout, no retry) ──────────────────────
+# ─── Reserve / Release Stock ─────────────────────────────────────────────────
 
-async def reduce_stock(product_id: str, quantity: int) -> bool:
+@retry(
+    retry=retry_if_exception_type((httpx.TransportError, httpx.HTTPStatusError)),
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=1, min=1, max=8),
+    before_sleep=_log_retry,
+    reraise=True,
+)
+async def reserve_stock(order_number: str, items: list[tuple[str, int]]) -> None:
     """
-    Reduce stock after order is confirmed.
-    Uses circuit breaker but no retry — stock reduction is not idempotent.
-    """
-    try:
-        return await inventory_breaker.call(_raw_reduce_stock, product_id, quantity)
+    Take the stock for a whole order, all or nothing. Retried, because inventory takes
+    the stock only once per order_number.
 
-    except CircuitBreakerError:
-        print(f"⚡ Circuit breaker OPEN — cannot reduce stock for {product_id}")
-        return False
-    except Exception as e:
-        print(f"⚠️ Failed to reduce stock for {product_id}: {e}")
-        return False
+    Raises HTTPException (4xx) if inventory refused. Any other exception means the
+    result is unknown: the stock may have been taken, so release_stock must follow.
+    """
+    await inventory_breaker.call(
+        _raw_reservation_call, "/api/inventory/reservations", order_number, items
+    )
+
+
+async def release_stock(order_number: str, items: list[tuple[str, int]]) -> None:
+    """
+    Give back an unconfirmed order's stock, if it was taken. Safe to repeat. Not
+    retried here: the pending-order job calls it again on its next run.
+    """
+    await inventory_breaker.call(
+        _raw_reservation_call, "/api/inventory/reservations/release", order_number, items
+    )
