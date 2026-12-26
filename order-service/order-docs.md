@@ -92,21 +92,28 @@ Client → POST /api/orders
        GET /api/inventory/{id}/check?quantity=N
            │
            ▼
-    2. If all in stock → save order (PostgreSQL)
+    2. If all in stock → save order and items as PENDING, commit
            │
            ▼
-    3. Save order items (PostgreSQL)
+    3. Reserve stock for the whole order (all or nothing)
+       POST /api/inventory/reservations
            │
            ▼
-    4. Reduce stock for each item
-       PATCH /api/inventory/{id}/reduce
+    4. Mark CONFIRMED + save order-placed event to the outbox (one transaction)
            │
            ▼
-    5. Publish order-placed event (Kafka)
-           │
-           ▼
-    6. Return 201 Created with order details
+    5. Return 201 Created with order details
 ```
+
+**When step 3 or 4 fails**
+
+| What happened | Response | Order |
+|---|---|---|
+| Inventory refused (e.g. out of stock) | 400 / 404 / 409 | `CANCELLED` |
+| Inventory timed out, is down, or the circuit is open | 503 | stays `PENDING` |
+| The confirming transaction failed, or the service crashed | 503 / none | stays `PENDING` |
+
+`app/services/pending_orders.py` checks every 15s for orders that have been `PENDING` for over 120s, releases any stock they hold, and marks them `CANCELLED`. No `order-placed` or `order-cancelled` event is sent for them.
 
 ---
 
@@ -156,7 +163,7 @@ Consumed by:
 ## Resilience Patterns
 
 ### Retry with Exponential Backoff (tenacity)
-Applied on the Inventory Service stock check:
+Applied on the Inventory Service stock check and reservation:
 ```
 Attempt 1 → fail → wait 1s
 Attempt 2 → fail → wait 2s
@@ -204,7 +211,7 @@ KAFKA_ORDER_TOPIC=order-placed
 | `test_create_order_insufficient_stock_raises_400` | Out of stock → 400 |
 | `test_create_order_checks_all_items` | All items checked, not just first |
 | `test_create_order_stops_on_first_out_of_stock` | Stops early on failure |
-| `test_create_order_reduces_stock_for_all_items` | Stock reduced for each item |
+| `test_create_order_reserves_all_items_in_one_call` | One reservation for the whole order |
 | `test_create_order_publishes_kafka_event` | Event published with correct fields |
 | `test_create_order_generates_unique_order_number` | No duplicate order numbers |
 | `test_create_order_status_is_confirmed` | Status set to CONFIRMED |

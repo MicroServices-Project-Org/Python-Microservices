@@ -6,13 +6,28 @@ Open bugs and code/doc mismatches come first, then fixed issues, then the infras
 
 Found during a full end-to-end run (all 7 services plus infra, through the gateway with a Keycloak token) and two live Kafka-outage tests on 2026-09-26.
 
-## 15. Orders are confirmed even when the stock reduction fails
+Issues 16 and 17 were found by code review and reproduced on the Compose stack on 2026-12-26.
 
-Found by code review on 2026-12-25; not reproduced live.
+## 16. A slow order can time out at the gateway but still go through
 
-`inventory_client.reduce_stock()` returns `False` on any error, and `create_order()` ignores the result. The order is saved as `CONFIRMED` with no stock taken, and cancelling it then restocks items that were never removed. The reverse can also happen: the reduction succeeds, the order's commit fails, and the stock is lost.
+The gateway gives up after 10s (`TIMEOUT` in `api-gateway/app/main.py`), while order-service can spend up to ~50s retrying inventory. The client gets a 504, but the order may still be confirmed, so trying again can create a second order.
 
-**Fix:** reserve the whole order in one all-or-nothing inventory call keyed by `order_number` (same `processed_events` pattern as restock on cancel), reject the order if it fails, and release the stock if the order isn't saved.
+**Reproduced:** with the product's inventory row locked for 12s, `POST :9000/api/orders` returned 504 after 10.1s. Sending it again returned 201, leaving two `CONFIRMED` orders and the stock taken twice (10 → 6 for a quantity of 2).
+
+**Fix:** accept an `Idempotency-Key` header on `POST /api/orders` and return the existing order for a repeated key. Also cap order-service's total retry time below the gateway timeout.
+
+## 17. Setting an order's status to CANCELLED doesn't restock
+
+`PATCH /api/orders/{id}/status` accepts `CANCELLED` but, unlike `/cancel`, publishes no `order-cancelled` event, so the stock isn't given back and no email is sent. It also allows any other jump between non-`PENDING` statuses, such as `CANCELLED` back to `CONFIRMED`.
+
+**Reproduced:** after `/status` with `CANCELLED`, stock stayed at 8 and no event was queued. The same order through `/cancel` went back to 10 with one event. `CANCELLED` → `CONFIRMED` returned 200.
+
+**Fix:** allow only valid transitions, and send `CANCELLED` through `cancel_order()`.
+
+## Small improvements
+
+- [ ] Add `start_period: 120s` to the Elasticsearch healthcheck in `docker-compose.yml`. On a busy machine it took ~88s to start, and Compose gave up at 83s, leaving search-service and api-gateway not started.
+- [ ] Add a separate CI job that runs the stock race tests against a real Postgres. The unit tests mock the database.
 
 # Fixed Issues
 
@@ -32,6 +47,7 @@ Found by code review on 2026-12-25; not reproduced live.
 | 12 | AI recommendations could include the product you asked about. Filtered out (normalized exact name) on both fresh and cached results, and the prompt now tells the model not to pick it | #37 |
 | 13 | Nothing published `inventory-low`, but notification-service consumed it and the docs described low-stock alerts (README said inventory produced it, CLAUDE.md said AI). Feature removed: the consumer, email template, setting, and tests, plus the docs | #39 |
 | 14 | `reduce_stock` and `restock` in inventory-service read the quantity, then wrote it back, so concurrent orders could oversell the last item or overwrite each other. Both are now a single atomic `UPDATE` | #44 |
+| 15 | Orders were confirmed even when the stock reduction failed, and a failed commit or crash could lose stock. Orders are now saved as `PENDING`, stock is reserved for the whole order in one idempotent call, and only then are they `CONFIRMED`. A background job releases the stock of orders left `PENDING` | _PR pending_ |
 | — | All six `app/config.py` typed `model_config` as pydantic's `ConfigDict` instead of `SettingsConfigDict` (Pylance errors, no runtime effect) | #30 |
 | — | Groq retired `llama-3.3-70b-versatile` (404 `model_not_found`). Default switched to `openai/gpt-oss-120b` | #29 |
 | — | Keycloak healthcheck never passed (no `curl` in image, wrong port, health endpoints disabled) | #26 |

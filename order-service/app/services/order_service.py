@@ -1,4 +1,5 @@
 import json
+import logging
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +11,8 @@ from app.models.outbox import Outbox
 from app.schemas.order import OrderCreate, OrderStatusUpdate
 from app.clients import inventory_client
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 def _generate_order_number() -> str:
@@ -50,6 +53,20 @@ async def _save_to_outbox(db: AsyncSession, topic: str, payload: dict):
     db.add(outbox_event)
 
 
+async def _finish_pending_order(order: Order, new_status: OrderStatus, db: AsyncSession) -> bool:
+    """
+    Move a PENDING order to its final status, without committing. Returns False if the
+    pending-order job got there first. The row lock makes the two wait for each other.
+    """
+    result = await db.execute(select(Order.status).where(Order.id == order.id).with_for_update())
+    if result.scalar_one() != OrderStatus.PENDING:
+        return False
+    order.status = new_status
+    await db.flush()
+    await db.refresh(order, ["updated_at", "items"])  # see update_order_status
+    return True
+
+
 async def create_order(data: OrderCreate, db: AsyncSession) -> Order:
     # Step 1 — Check stock for all items
     for item in data.items:
@@ -71,13 +88,14 @@ async def create_order(data: OrderCreate, db: AsyncSession) -> Order:
     # Step 2 — Calculate total
     total = sum(i.quantity * i.unit_price for i in data.items)
 
-    # Step 3 — Save order
+    # Step 3 — Save the order as PENDING, and commit before reserving stock. If anything
+    # goes wrong after that (even a crash), pending_orders.py finds the row and releases the stock.
     order = Order(
         order_number=_generate_order_number(),
         customer_name=data.customer_name,
         customer_email=data.customer_email,
         total_amount=round(total, 2),
-        status=OrderStatus.CONFIRMED,
+        status=OrderStatus.PENDING,
     )
     db.add(order)
     await db.flush()
@@ -97,16 +115,42 @@ async def create_order(data: OrderCreate, db: AsyncSession) -> Order:
     await db.flush()
     await db.refresh(order, ["items"])
 
-    # Step 5 — Reduce stock in inventory
-    for item in data.items:
-        await inventory_client.reduce_stock(item.product_id, item.quantity)
+    await db.commit()
 
-    # Step 6 — Save event to outbox (SAME TRANSACTION as order)
-    # The outbox worker will publish to Kafka — guaranteed delivery
-    event = _build_order_event(order, "ORDER_PLACED")
-    await _save_to_outbox(db, settings.KAFKA_ORDER_TOPIC, event)
-    print(f"📥 Order event saved to outbox: {order.order_number}")
+    # Step 5 — Reserve stock for the whole order
+    unconfirmed = HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=f"Order {order.order_number} could not be confirmed. Check its status before trying again.",
+    )
+    try:
+        await inventory_client.reserve_stock(
+            order.order_number, [(i.product_id, i.quantity) for i in data.items]
+        )
+    except HTTPException:
+        # Refused, so no stock was taken
+        await _finish_pending_order(order, OrderStatus.CANCELLED, db)
+        await db.commit()
+        raise
+    except Exception as e:
+        logger.warning("Order %s left PENDING, reservation result unknown: %r", order.order_number, e)
+        raise unconfirmed
 
+    # Step 6 — Confirm the order and save its event to the outbox (SAME TRANSACTION).
+    # Committed here because get_db commits after the response is sent, too late to report a failure.
+    try:
+        confirmed = await _finish_pending_order(order, OrderStatus.CONFIRMED, db)
+        if confirmed:
+            await _save_to_outbox(db, settings.KAFKA_ORDER_TOPIC, _build_order_event(order, "ORDER_PLACED"))
+            await db.commit()
+    except Exception as e:
+        await db.rollback()
+        logger.error("Order %s could not be confirmed after reserving stock: %r", order.order_number, e)
+        raise unconfirmed
+    if not confirmed:
+        logger.warning("Order %s was given up on before it could be confirmed", order.order_number)
+        raise unconfirmed
+
+    logger.info("Order %s confirmed, event saved to outbox", order.order_number)
     return order
 
 
@@ -148,6 +192,12 @@ async def update_order_status(
     order_id: str, data: OrderStatusUpdate, db: AsyncSession
 ) -> Order:
     order = await get_order(order_id, db)
+    # PENDING means "stock not settled yet": the pending-order job cancels such orders
+    if data.status != order.status and OrderStatus.PENDING in (order.status, data.status):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot change status from {order.status.value} to {data.status.value}",
+        )
     order.status = data.status
     await db.flush()
     # updated_at is set by the DB on UPDATE (onupdate=func.now()), so the flush expires it.
@@ -159,7 +209,8 @@ async def update_order_status(
 async def cancel_order(order_id: str, db: AsyncSession) -> Order:
     order = await get_order(order_id, db)
     # Already-cancelled orders are rejected too, so a retry can't publish a second order-cancelled event
-    if order.status in [OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED]:
+    # PENDING ones may have no stock reserved yet; they are confirmed or cancelled automatically
+    if order.status in [OrderStatus.PENDING, OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED]:
         raise HTTPException(
             status_code=400,
             detail=f"Cannot cancel order with status {order.status}",

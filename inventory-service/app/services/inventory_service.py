@@ -1,8 +1,9 @@
 import json
 import logging
+from collections import Counter
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from fastapi import HTTPException, status
 from app.models.inventory import Inventory
@@ -125,6 +126,76 @@ def parse_cancelled_order(raw: bytes) -> tuple[str, list[tuple[str, int]]]:
     return order_number, parsed
 
 
+def _reserved_key(order_number: str) -> str:
+    return f"{order_number}_STOCK_RESERVED"
+
+
+def _cancelled_key(order_number: str) -> str:
+    return f"{order_number}_ORDER_CANCELLED"
+
+
+async def _lock_order(order_number: str, db: AsyncSession) -> set[str]:
+    """
+    Make reserve and release calls for the same order wait for each other (until commit
+    or rollback), then return which of the order's processed_events keys exist.
+    """
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(order_number, 0))))
+    result = await db.execute(
+        select(ProcessedEvent.event_key).where(
+            ProcessedEvent.event_key.in_([_reserved_key(order_number), _cancelled_key(order_number)])
+        )
+    )
+    return set(result.scalars().all())
+
+
+async def reserve_order(order_number: str, items: list[tuple[str, int]], db: AsyncSession) -> bool:
+    """
+    Take the stock for a whole order, or none of it. Safe to retry: the stock is taken
+    once per order_number. Returns False if it was already taken by an earlier call.
+    """
+    seen = await _lock_order(order_number, db)
+    if _cancelled_key(order_number) in seen:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order {order_number} was already cancelled"
+        )
+    if _reserved_key(order_number) in seen:
+        return False
+
+    totals = Counter()
+    for product_id, quantity in items:
+        totals[product_id] += quantity
+    # Sorted so that two orders for the same products lock the rows in the same order (no deadlock)
+    for product_id, quantity in sorted(totals.items()):
+        try:
+            await reduce_stock(product_id, quantity, db)
+        except HTTPException as e:  # get_db rolls back the items already taken
+            raise HTTPException(status_code=e.status_code, detail=f"{e.detail} (product {product_id})")
+    db.add(ProcessedEvent(event_key=_reserved_key(order_number)))
+    # Commit here: get_db commits after the response is sent, too late to report a failure
+    await db.commit()
+    return True
+
+
+async def release_order(order_number: str, items: list[tuple[str, int]], db: AsyncSession) -> bool:
+    """
+    Give back the stock of an order that was never confirmed. Order Service calls this
+    when it doesn't know if the reservation went through, so there may be nothing to give
+    back. Either way the order is marked cancelled, so a delayed reservation can't take
+    stock afterwards. Returns whether stock was given back.
+    """
+    seen = await _lock_order(order_number, db)
+    if _cancelled_key(order_number) in seen:
+        return False
+    reserved = _reserved_key(order_number) in seen
+    if reserved:
+        await restock_cancelled_order(order_number, items, db)
+    else:
+        db.add(ProcessedEvent(event_key=_cancelled_key(order_number)))
+    await db.commit()
+    return reserved
+
+
 async def restock_cancelled_order(order_number: str, items: list[tuple[str, int]], db: AsyncSession) -> Optional[int]:
     """
     Give back the stock of a cancelled order. Idempotent: the order is recorded in
@@ -134,7 +205,7 @@ async def restock_cancelled_order(order_number: str, items: list[tuple[str, int]
     """
     claimed = await db.execute(
         pg_insert(ProcessedEvent)
-        .values(event_key=f"{order_number}_ORDER_CANCELLED")
+        .values(event_key=_cancelled_key(order_number))
         .on_conflict_do_nothing()
         .returning(ProcessedEvent.event_key)
     )

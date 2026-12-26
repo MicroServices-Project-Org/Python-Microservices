@@ -67,7 +67,7 @@ Table: processed_events
 ┌──────────────────────┬──────────────────────────┐
 │ event_key (PK)       │ processed_at             │
 └──────────────────────┴──────────────────────────┘
-event_key = "<order_number>_ORDER_CANCELLED"
+event_key = "<order_number>_STOCK_RESERVED" or "<order_number>_ORDER_CANCELLED"
 ```
 
 **Why UUID primary key?**
@@ -86,7 +86,9 @@ When an order is placed but not yet fulfilled, stock should be reserved so it is
 | `GET` | `/api/inventory` | List all inventory items |
 | `GET` | `/api/inventory/{product_id}` | Get inventory for a specific product |
 | `GET` | `/api/inventory/{product_id}/check?quantity=N` | Check if N units are available |
-| `PATCH` | `/api/inventory/{product_id}/reduce` | Reduce stock (order placed) |
+| `POST` | `/api/inventory/reservations` | Reserve stock for a whole order (all or nothing) |
+| `POST` | `/api/inventory/reservations/release` | Give back an unconfirmed order's stock |
+| `PATCH` | `/api/inventory/{product_id}/reduce` | Reduce stock of one product (manual) |
 | `PATCH` | `/api/inventory/{product_id}/restock` | Add stock (new shipment) |
 | `PUT` | `/api/inventory/{product_id}` | Update product name or quantity |
 | `DELETE` | `/api/inventory/{product_id}` | Remove product from inventory |
@@ -178,12 +180,20 @@ Order Service
     ▼
 Inventory Service
     │
-    │ PATCH /api/inventory/{product_id}/reduce
+    │ POST /api/inventory/reservations
     ▼
 PostgreSQL (inventory_db)
 ```
 
-The Order Service calls Inventory Service **synchronously** before confirming any order. If inventory is insufficient, the order is rejected before it is saved to the database.
+The Order Service calls Inventory Service **synchronously** before confirming any order. If the stock check fails, the order is rejected before it is saved.
+
+### Reservations
+
+`POST /api/inventory/reservations` takes `{"order_number", "items": [{"product_id", "quantity"}]}` and takes the stock for every item or none:
+
+- **Idempotent:** a `processed_events` row per order means a retry takes no extra stock.
+- **Errors:** 400 if any item is short, 404 for an unknown product, 409 if the order was already released.
+- **Release:** `/reservations/release` gives the stock back if it was taken. It also blocks a delayed reservation for that order from taking stock later.
 
 ### Restock on cancel (Kafka)
 

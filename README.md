@@ -234,7 +234,7 @@ Python-Microservices/
 ### Synchronous (REST/HTTP)
 ```
 API Gateway     → All Services (proxy)
-Order Service   → Inventory Service (stock check + reduce)
+Order Service   → Inventory Service (stock check + reserve)
 AI Service      → Product Service (fetch catalog for LLM context)
 Search Service  → Product Service (diff-and-reconcile job, every 30 min)
 ```
@@ -389,6 +389,8 @@ Index: products
 | `GET` | `/api/inventory/{product_id}/check?quantity=N` | Check availability |
 | `PATCH` | `/api/inventory/{product_id}/reduce` | Reduce stock |
 | `PATCH` | `/api/inventory/{product_id}/restock` | Restock |
+| `POST` | `/api/inventory/reservations` | Reserve stock for a whole order (all or nothing) |
+| `POST` | `/api/inventory/reservations/release` | Give back an unconfirmed order's stock |
 
 ### AI Service
 | Method | Endpoint | Description |
@@ -418,9 +420,9 @@ Index: products
 1.  Client → POST :9000/api/orders (via API Gateway)
 2.  Gateway validates JWT → proxies to Order Service
 3.  Order Service → GET /api/inventory/{id}/check (verify stock)
-4.  If in stock → save order to PostgreSQL
-5.  Save event to outbox table (same transaction — guaranteed)
-6.  Order Service → PATCH /api/inventory/{id}/reduce
+4.  If in stock → save order to PostgreSQL as PENDING
+5.  Order Service → POST /api/inventory/reservations (whole order, all or nothing)
+6.  Mark order CONFIRMED + save event to outbox table (same transaction — guaranteed)
 7.  Background worker reads outbox → publishes 'order-placed' to Kafka
 8.  Notification Service → consumes → checks Redis (idempotency) → email
 9.  AI Service → consumes → generates personalized email via LLM
@@ -612,8 +614,8 @@ curl -X POST http://localhost:9000/api/orders \
 |---|---|---|---|
 | API Gateway | Python | 31 | Routing, proxying, JWT |
 | Product Service | Python | 22 | CRUD, search, Kafka publishing |
-| Order Service | Python | 52 | Order creation, stock checks, cancellation, outbox, circuit breaker |
-| Inventory Service | Python | 54 | CRUD, stock check, reduce, restock, restock on cancel (Kafka, idempotent) |
+| Order Service | Python | 97 | Order creation, stock reservation, unfinished-order cleanup, cancellation, outbox, circuit breaker |
+| Inventory Service | Python | 68 | CRUD, stock check, reduce, restock, order reservations, restock on cancel (Kafka, idempotent) |
 | Notification Service | Python | 47 | Email templates, SMTP, Kafka routing |
 | AI Service | Python | 89 | All 3 LLM providers, 4 AI features, LLM output validation, Redis cache |
 | Search Service | Java | 25 | Search, fuzzy match, autocomplete, diff-and-reconcile |
