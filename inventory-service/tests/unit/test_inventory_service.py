@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 from datetime import datetime, timezone
 from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 from app.services.inventory_service import (
     create_inventory, get_inventory, get_all_inventory,
     check_stock, reduce_stock, restock,
@@ -160,40 +161,46 @@ async def test_check_stock_exact_quantity_returns_true():
 
 # ─── reduce_stock ────────────────────────────────────────────────────────────
 
+def make_results(*items):
+    """One execute() result per item; None means no row matched."""
+    return [MagicMock(scalar_one_or_none=MagicMock(return_value=i)) for i in items]
+
+def sql(stmt) -> str:
+    return str(stmt.compile(dialect=postgresql.dialect()))
+
 @pytest.mark.asyncio
-async def test_reduce_stock_success():
+async def test_reduce_stock_checks_and_subtracts_in_one_update():
     db = make_mock_db()
-    mock_item = make_mock_item(quantity=100)
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = mock_item
-    db.execute = AsyncMock(return_value=mock_result)
+    updated = make_mock_item(quantity=90)
+    db.execute = AsyncMock(side_effect=make_results(updated))
 
-    async def mock_refresh(item):
-        item.available_qty = item.quantity - item.reserved_qty
-    db.refresh = mock_refresh
+    assert await reduce_stock("prod-001", 10, db) is updated
 
-    result = await reduce_stock("prod-001", 10, db)
-    assert result.quantity == 90
+    # A single statement: no SELECT first, so concurrent orders can't both take the last item
+    db.execute.assert_awaited_once()
+    stmt = db.execute.await_args.args[0]
+    assert "SET quantity=(inventory.quantity -" in sql(stmt)
+    assert "inventory.quantity - inventory.reserved_qty >=" in sql(stmt)
+    assert "RETURNING" in sql(stmt)
+    params = stmt.compile().params
+    assert params["product_id_1"] == "prod-001"
+    assert [v for k, v in params.items() if k != "product_id_1"] == [10, 10]
 
 @pytest.mark.asyncio
 async def test_reduce_stock_insufficient_raises_400():
     db = make_mock_db()
-    mock_item = make_mock_item(quantity=5)
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = mock_item
-    db.execute = AsyncMock(return_value=mock_result)
+    # UPDATE matches nothing, then the lookup finds the product
+    db.execute = AsyncMock(side_effect=make_results(None, make_mock_item(quantity=5)))
 
     with pytest.raises(HTTPException) as exc:
         await reduce_stock("prod-001", 100, db)
     assert exc.value.status_code == 400
-    assert "Insufficient stock" in exc.value.detail
+    assert exc.value.detail == "Insufficient stock. Available: 5, Requested: 100"
 
 @pytest.mark.asyncio
 async def test_reduce_stock_not_found_raises_404():
     db = make_mock_db()
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = None
-    db.execute = AsyncMock(return_value=mock_result)
+    db.execute = AsyncMock(side_effect=make_results(None, None))
 
     with pytest.raises(HTTPException) as exc:
         await reduce_stock("prod-nonexistent", 10, db)
@@ -203,26 +210,22 @@ async def test_reduce_stock_not_found_raises_404():
 # ─── restock ─────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_restock_success():
+async def test_restock_adds_in_one_update():
     db = make_mock_db()
-    mock_item = make_mock_item(quantity=100)
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = mock_item
-    db.execute = AsyncMock(return_value=mock_result)
+    updated = make_mock_item(quantity=150)
+    db.execute = AsyncMock(side_effect=make_results(updated))
 
-    async def mock_refresh(item):
-        item.available_qty = item.quantity
-    db.refresh = mock_refresh
+    assert await restock("prod-001", 50, db) is updated
 
-    result = await restock("prod-001", 50, db)
-    assert result.quantity == 150
+    db.execute.assert_awaited_once()
+    stmt = db.execute.await_args.args[0]
+    assert "SET quantity=(inventory.quantity +" in sql(stmt)
+    assert stmt.compile().params == {"quantity_1": 50, "product_id_1": "prod-001"}
 
 @pytest.mark.asyncio
 async def test_restock_not_found_raises_404():
     db = make_mock_db()
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = None
-    db.execute = AsyncMock(return_value=mock_result)
+    db.execute = AsyncMock(side_effect=make_results(None))
 
     with pytest.raises(HTTPException) as exc:
         await restock("prod-nonexistent", 50, db)

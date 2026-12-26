@@ -50,23 +50,44 @@ async def check_stock(product_id: str, required_qty: int, db: AsyncSession) -> b
 
 async def reduce_stock(product_id: str, quantity: int, db: AsyncSession) -> Inventory:
     """Reduce available stock when an order is placed."""
-    item = await get_inventory(product_id, db)
-    if item.available_qty < quantity:
+    # Check and subtract in one UPDATE: with a separate read, two concurrent orders
+    # could both see the last item in stock and both succeed
+    result = await db.execute(
+        update(Inventory)
+        .where(
+            Inventory.product_id == product_id,
+            Inventory.quantity - Inventory.reserved_qty >= quantity,
+        )
+        .values(quantity=Inventory.quantity - quantity)
+        .returning(Inventory)
+        .execution_options(populate_existing=True)
+    )
+    item = result.scalar_one_or_none()
+    if item is None:
+        # Nothing updated: either the product is unknown (404 from get_inventory) or stock is short
+        current = await get_inventory(product_id, db)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Insufficient stock. Available: {item.available_qty}, Requested: {quantity}"
+            detail=f"Insufficient stock. Available: {current.available_qty}, Requested: {quantity}"
         )
-    item.quantity -= quantity
-    await db.flush()
-    await db.refresh(item)
     return item
 
 async def restock(product_id: str, quantity: int, db: AsyncSession) -> Inventory:
     """Add stock to an existing inventory item."""
-    item = await get_inventory(product_id, db)
-    item.quantity += quantity
-    await db.flush()
-    await db.refresh(item)
+    # Single UPDATE so a concurrent reduce_stock can't be overwritten
+    result = await db.execute(
+        update(Inventory)
+        .where(Inventory.product_id == product_id)
+        .values(quantity=Inventory.quantity + quantity)
+        .returning(Inventory)
+        .execution_options(populate_existing=True)
+    )
+    item = result.scalar_one_or_none()
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Inventory for product {product_id} not found"
+        )
     return item
 
 async def update_inventory(product_id: str, data: InventoryUpdate, db: AsyncSession) -> Inventory:

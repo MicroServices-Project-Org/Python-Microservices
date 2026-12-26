@@ -6,7 +6,13 @@ Open bugs and code/doc mismatches come first, then fixed issues, then the infras
 
 Found during a full end-to-end run (all 7 services plus infra, through the gateway with a Keycloak token) and two live Kafka-outage tests on 2026-09-26.
 
-None right now.
+## 15. Orders are confirmed even when the stock reduction fails
+
+Found by code review on 2026-12-25; not reproduced live.
+
+`inventory_client.reduce_stock()` returns `False` on any error, and `create_order()` ignores the result. The order is saved as `CONFIRMED` with no stock taken, and cancelling it then restocks items that were never removed. The reverse can also happen: the reduction succeeds, the order's commit fails, and the stock is lost.
+
+**Fix:** reserve the whole order in one all-or-nothing inventory call keyed by `order_number` (same `processed_events` pattern as restock on cancel), reject the order if it fails, and release the stock if the order isn't saved.
 
 # Fixed Issues
 
@@ -25,6 +31,7 @@ None right now.
 | 11 | Cancelling an order didn't restock inventory. inventory-service now consumes `order-cancelled` and adds the stock back, idempotently (`processed_events` row in the same transaction), with offsets committed only after the restock commits | #38 |
 | 12 | AI recommendations could include the product you asked about. Filtered out (normalized exact name) on both fresh and cached results, and the prompt now tells the model not to pick it | #37 |
 | 13 | Nothing published `inventory-low`, but notification-service consumed it and the docs described low-stock alerts (README said inventory produced it, CLAUDE.md said AI). Feature removed: the consumer, email template, setting, and tests, plus the docs | #39 |
+| 14 | `reduce_stock` and `restock` in inventory-service read the quantity, then wrote it back, so concurrent orders could oversell the last item or overwrite each other. Both are now a single atomic `UPDATE` | #44 |
 | — | All six `app/config.py` typed `model_config` as pydantic's `ConfigDict` instead of `SettingsConfigDict` (Pylance errors, no runtime effect) | #30 |
 | — | Groq retired `llama-3.3-70b-versatile` (404 `model_not_found`). Default switched to `openai/gpt-oss-120b` | #29 |
 | — | Keycloak healthcheck never passed (no `curl` in image, wrong port, health endpoints disabled) | #26 |
