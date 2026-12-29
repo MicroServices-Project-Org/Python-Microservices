@@ -15,7 +15,7 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Q: What else could you use?** `SELECT ... FOR UPDATE` (pessimistic), a version column with retries (optimistic), or SERIALIZABLE with retries. The single UPDATE is simplest when the rule fits in a WHERE clause.
 
-**Q: Why didn't unit tests catch it?** They mock the database, so there is no concurrency. It needed a real Postgres.
+**Q: Why didn't unit tests catch it?** They mock the database, so there is no concurrency. CI now also runs race tests against a real Postgres (`tests/integration/`). To trust such a test, put the bug back and check that it fails.
 
 ## 2. A transaction can't span two services (#15, PR #45)
 

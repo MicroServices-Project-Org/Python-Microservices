@@ -9,11 +9,6 @@ Only work that still needs doing. Fixed issues and what we learned from them are
 
 None known.
 
-# Small tasks
-
-- [ ] Elasticsearch healthcheck: add `start_period: 120s` in `docker-compose.yml`. It took ~88s to start on a busy machine, and Compose gave up at 83s without starting search-service and api-gateway.
-- [ ] CI: add a separate job that runs the stock race tests against a real Postgres. The unit tests mock the database.
-
 # Roadmap
 
 In order: 5 and 6 need 4, and 7 needs 5.

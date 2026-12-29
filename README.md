@@ -614,7 +614,7 @@ curl -X POST http://localhost:9000/api/orders \
 |---|---|---|---|
 | API Gateway | Python | 47 | Routing, proxying, JWT |
 | Product Service | Python | 22 | CRUD, search, Kafka publishing |
-| Order Service | Python | 110 | Order creation, idempotency keys, stock reservation, unfinished-order cleanup, cancellation, outbox, circuit breaker |
+| Order Service | Python | 136 | Order creation, idempotency keys, stock reservation, unfinished-order cleanup, cancellation, outbox, circuit breaker |
 | Inventory Service | Python | 68 | CRUD, stock check, reduce, restock, order reservations, restock on cancel (Kafka, idempotent) |
 | Notification Service | Python | 47 | Email templates, SMTP, Kafka routing |
 | AI Service | Python | 89 | All 3 LLM providers, 4 AI features, LLM output validation, Redis cache |
@@ -628,6 +628,15 @@ cd <service> && source venv/bin/activate && pytest -v
 
 # Java
 cd search-service && mvn test
+```
+
+**Race tests:** order-service and inventory-service also have 9 tests in `tests/integration/` that send simultaneous requests to a real Postgres (overselling, repeated orders, cancel against ship). Plain `pytest` skips them. To run them locally:
+
+```bash
+docker run -d --rm --name race-test-pg -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
+cd order-service && source venv/bin/activate   # or inventory-service
+TEST_DATABASE_URL=postgresql+asyncpg://postgres:test@localhost:55432/postgres pytest tests/integration -v
+docker stop race-test-pg
 ```
 
 ---
@@ -647,6 +656,9 @@ On PR / push to main:
   │     ├── inventory-service → pytest
   │     ├── notification-service → pytest
   │     └── ai-service        → pytest
+  ├── Race tests (matrix, real Postgres)
+  │     ├── order-service     → pytest tests/integration
+  │     └── inventory-service → pytest tests/integration
   ├── Java tests
   │     └── search-service    → mvn test
   └── Lint
@@ -658,6 +670,7 @@ On PR / push to main:
 | Job | Tool | Caching | Notes |
 |---|---|---|---|
 | Python tests (×6) | pytest | pip cache per service | Matrix runs in parallel, `fail-fast: false` so all failures surface |
+| Race tests (×2) | pytest + `postgres:16` | pip cache per service | Simultaneous requests, which mocked tests can't cover |
 | Java tests | Maven | Maven repo cache | First run ~5 min, cached runs ~30s |
 | Lint | ruff | — | `continue-on-error: true` — runs but doesn't block PRs initially |
 
@@ -666,7 +679,7 @@ On PR / push to main:
 - **Matrix strategy** = 6 Python services in parallel. End-to-end pipeline runs in ~3-5 min instead of ~15 min serially.
 - **`fail-fast: false`** = if one service breaks, the others still run. Surfacing all failures is more useful than stopping at the first.
 - **Caching** = subsequent runs are dramatically faster. pip and Maven both hash the lockfile/pom to invalidate appropriately.
-- **No integration tests in CI** = unit tests fully mock external dependencies (Kafka, Postgres, MongoDB, Redis). CI focuses on logic correctness, not deployment health. Integration testing happens locally via Docker Compose.
+- **Only race tests use a real database** = unit tests mock every external dependency (Kafka, Postgres, MongoDB, Redis), which keeps them fast. Row locks can't be tested that way, so those tests get a real Postgres. Full end-to-end testing happens locally via Docker Compose.
 - **Lint non-blocking** = ruff finds lots of style nits on a project this size. We'll tighten over time without blocking ongoing work.
 
 ### Status check
