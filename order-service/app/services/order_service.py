@@ -19,6 +19,13 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+# Changes a client may make. PENDING is missing on purpose: it means "stock not settled yet",
+# so only create_order and the pending-order job move orders out of it.
+ALLOWED_STATUS_CHANGES = {
+    OrderStatus.CONFIRMED: {OrderStatus.SHIPPED, OrderStatus.CANCELLED},
+    OrderStatus.SHIPPED: {OrderStatus.DELIVERED},
+}
+
 
 def _generate_order_number() -> str:
     now = datetime.now(timezone.utc)
@@ -68,7 +75,7 @@ async def _finish_pending_order(order: Order, new_status: OrderStatus, db: Async
         return False
     order.status = new_status
     await db.flush()
-    await db.refresh(order, ["updated_at", "items"])  # see update_order_status
+    await db.refresh(order, ["updated_at", "items"])  # see _change_status
     return True
 
 
@@ -216,15 +223,16 @@ async def create_order(
     return order
 
 
-async def get_order(order_id: str, db: AsyncSession) -> Order:
+async def get_order(order_id: str, db: AsyncSession, for_update: bool = False) -> Order:
     try:
         oid = uuid.UUID(order_id)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid order ID")
 
-    result = await db.execute(
-        select(Order).options(selectinload(Order.items)).where(Order.id == oid)
-    )
+    query = select(Order).options(selectinload(Order.items)).where(Order.id == oid)
+    if for_update:
+        query = query.with_for_update()
+    result = await db.execute(query)
     order = result.scalar_one_or_none()
     if not order:
         raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
@@ -253,37 +261,39 @@ async def get_all_orders(db: AsyncSession) -> list[Order]:
 async def update_order_status(
     order_id: str, data: OrderStatusUpdate, db: AsyncSession
 ) -> Order:
-    order = await get_order(order_id, db)
-    # PENDING means "stock not settled yet": the pending-order job cancels such orders
-    if data.status != order.status and OrderStatus.PENDING in (order.status, data.status):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot change status from {order.status.value} to {data.status.value}",
-        )
-    order.status = data.status
+    # Locked, so that e.g. a cancel and a ship at the same time can't both succeed
+    order = await get_order(order_id, db, for_update=True)
+    if data.status == order.status:
+        return order
+    return await _change_status(order, data.status, db)
+
+
+async def cancel_order(order_id: str, db: AsyncSession) -> Order:
+    order = await get_order(order_id, db, for_update=True)
+    return await _change_status(order, OrderStatus.CANCELLED, db)
+
+
+async def _change_status(order: Order, new_status: OrderStatus, db: AsyncSession) -> Order:
+    """Change the status of an order whose row is locked, and commit. Raises 400 if not allowed."""
+    if new_status not in ALLOWED_STATUS_CHANGES.get(order.status, set()):
+        if new_status == OrderStatus.CANCELLED:
+            detail = f"Cannot cancel order with status {order.status.value}"
+        else:
+            detail = f"Cannot change status from {order.status.value} to {new_status.value}"
+        raise HTTPException(status_code=400, detail=detail)
+
+    order.status = new_status
     await db.flush()
     # updated_at is set by the DB on UPDATE (onupdate=func.now()), so the flush expires it.
     # Reload it here: a lazy load during response serialization raises MissingGreenlet (500).
     await db.refresh(order, ["updated_at", "items"])
-    return order
 
-
-async def cancel_order(order_id: str, db: AsyncSession) -> Order:
-    order = await get_order(order_id, db)
-    # Already-cancelled orders are rejected too, so a retry can't publish a second order-cancelled event
-    # PENDING ones may have no stock reserved yet; they are confirmed or cancelled automatically
-    if order.status in [OrderStatus.PENDING, OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.CANCELLED]:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot cancel order with status {order.status}",
+    if new_status == OrderStatus.CANCELLED:
+        # Tells inventory to give the stock back
+        await _save_to_outbox(
+            db, settings.KAFKA_ORDER_CANCELLED_TOPIC, _build_order_event(order, "ORDER_CANCELLED")
         )
-    order.status = OrderStatus.CANCELLED
-    await db.flush()
-    await db.refresh(order, ["updated_at", "items"])  # see update_order_status
-
-    # Save cancellation event to outbox
-    event = _build_order_event(order, "ORDER_CANCELLED")
-    await _save_to_outbox(db, settings.KAFKA_ORDER_CANCELLED_TOPIC, event)
-    print(f"📥 Cancel event saved to outbox: {order.order_number}")
-
+    # Committed here because get_db commits after the response is sent
+    await db.commit()
+    logger.info("Order %s is now %s", order.order_number, new_status.value)
     return order

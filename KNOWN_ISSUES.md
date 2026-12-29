@@ -7,12 +7,7 @@ Only work that still needs doing. Fixed issues and what we learned from them are
 
 # Bugs
 
-## 17. Setting an order's status to CANCELLED doesn't restock
-
-`PATCH /api/orders/{id}/status` accepts `CANCELLED`, but unlike `/cancel` it publishes no `order-cancelled` event, so the stock isn't given back and no email is sent. It also allows other invalid changes, such as `CANCELLED` back to `CONFIRMED`.
-
-- **Reproduced (2026-12-26):** through `/status`, stock stayed at 8 with no event. Through `/cancel`, it went back to 10 with one event.
-- **Fix:** allow only valid status changes, and send `CANCELLED` through `cancel_order()`.
+None known.
 
 # Small tasks
 

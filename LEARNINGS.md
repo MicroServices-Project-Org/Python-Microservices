@@ -2,7 +2,7 @@
 
 What broke in this project, why, and how it was fixed, with questions to practise for interviews. Try answering each question before reading the answer.
 
-The numbers come from local tests on one machine, not production traffic. Issue numbers (#1 to #16) are listed in the table at the end. Open work is in `KNOWN_ISSUES.md`.
+The numbers come from local tests on one machine, not production traffic. Issue numbers (#1 to #17) are listed in the table at the end. Open work is in `KNOWN_ISSUES.md`.
 
 ## 1. Lost updates: overselling the last item (#14, PR #44)
 
@@ -123,7 +123,18 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Q: How do you invalidate many cache keys at once?** Put a version number in the key and increase it. Old entries are never read again and expire on their own.
 
-## 15. Smaller lessons
+## 15. State machines: one place to change status (#17, PR #47)
+
+- **Problem:** two endpoints could cancel an order, but only `/cancel` published the event that gives the stock back. `/status` also accepted impossible changes, such as `CANCELLED` back to `CONFIRMED`.
+- **Also found:** neither endpoint locked the order. When a cancel and a ship arrived together, both succeeded in 15 out of 15 tries, so an order could be shipped and have its stock given back.
+- **Fix:** a table of allowed changes, one function that applies them and publishes the event, and a row lock (`SELECT ... FOR UPDATE`) before checking the status.
+- **Code:** `_change_status` in `order-service/app/services/order_service.py`
+
+**Q: Isn't the table of allowed changes enough?** No. Two requests can both read `CONFIRMED`, and both changes are valid from there. The lock makes the second one wait and then see the new status.
+
+**Q: Why a lock here, but a single UPDATE for stock?** Cancelling also writes an event that needs the order's items, so there is more to do than one statement. `UPDATE ... WHERE status = 'CONFIRMED'` followed by the event, in one transaction, would also work.
+
+## 16. Smaller lessons
 
 - **Test with realistic input (#7):** autocomplete returned 500 for any query with a space, such as `iPhone 15`.
 - **Docs and code drift apart (#1, #3, #4, #13):** the docs described a cache, an LLM provider, and low-stock alerts that didn't exist. Build the feature or delete the claim.
@@ -141,24 +152,25 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 
 | # | Issue | PR | Lesson |
 |---|---|---|---|
-| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 15 |
+| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 16 |
 | 2 | Duplicate reconcile job in Search Service ran every sync twice | #25 | |
-| 3 | Broken links in the README's "Service Documentation" table | #24 | 15 |
-| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 15 |
+| 3 | Broken links in the README's "Service Documentation" table | #24 | 16 |
+| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 16 |
 | 5 | Unit tests read the developer's local `.env` | #27 | 13 |
 | 6 | Order `/cancel` and `/status` always returned 500, and cancelling twice queued a second event | #31 | 12 |
-| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 15 |
+| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 16 |
 | 8 | Kafka outages flooded logs, silently killed consumers, and stopped product-service from starting | #33 | 10 |
 | 9 | Unit tests wrote fake errors into the real service logs, which went to Loki | #35 | 13 |
-| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 15 |
+| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 16 |
 | 11 | Cancelling an order didn't restock inventory | #38 | 11 |
 | 12 | AI recommendations could include the product you asked about | #37 | 14 |
-| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 15 |
+| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 16 |
 | 14 | Simultaneous orders could oversell the last item | #44 | 1 |
 | 15 | Orders were confirmed even when the stock reduction failed | #45 | 2 |
 | 16 | A slow order could still go through after a gateway timeout, so trying again created a second order | #46 | 3, 4 |
-| — | Keycloak healthcheck never passed | #26 | 15 |
-| — | Groq retired the default model | #29 | 15 |
+| 17 | Setting an order's status to `CANCELLED` didn't restock, and invalid status changes were accepted | #47 | 15 |
+| — | Keycloak healthcheck never passed | #26 | 16 |
+| — | Groq retired the default model | #29 | 16 |
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
 
 Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), and the Kubernetes core (#43).

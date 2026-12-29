@@ -377,7 +377,7 @@ Index: products
 | `GET` | `/api/orders` | List all orders |
 | `GET` | `/api/orders/{order_id}` | Get by ID |
 | `GET` | `/api/orders/user/{email}` | Orders by customer |
-| `PATCH` | `/api/orders/{order_id}/status` | Update status |
+| `PATCH` | `/api/orders/{order_id}/status` | Update status (`CONFIRMED` → `SHIPPED` → `DELIVERED`, or `CONFIRMED` → `CANCELLED`) |
 | `PATCH` | `/api/orders/{order_id}/cancel` | Cancel |
 
 ### Inventory Service
