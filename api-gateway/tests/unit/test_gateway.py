@@ -232,6 +232,14 @@ async def test_auth_header_stripped_before_forwarding(mock_client, client):
     forwarded_headers = call_args.kwargs["headers"]
     assert "authorization" not in {k.lower() for k in forwarded_headers}
 
+@pytest.mark.asyncio
+@patch("app.main.http_client")
+async def test_idempotency_key_forwarded(mock_client, client):
+    # order-service relies on it to avoid duplicate orders
+    mock_client.request = AsyncMock(return_value=make_downstream_response())
+    await client.post("/api/orders", json={}, headers={"Idempotency-Key": "k1"})
+    assert mock_client.request.call_args.kwargs["headers"]["idempotency-key"] == "k1"
+
 
 # ─── Query Params Forwarding ────────────────────────────────────────────────
 

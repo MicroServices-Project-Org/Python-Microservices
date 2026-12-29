@@ -17,6 +17,7 @@ setup_logging("api-gateway")
 
 # ─── Shared HTTP Client ──────────────────────────────────────────────────────
 
+# order-service must answer within the read timeout: see its INVENTORY_DEADLINE_SECONDS
 TIMEOUT = httpx.Timeout(connect=3.0, read=10.0, write=3.0, pool=5.0)
 http_client: httpx.AsyncClient | None = None
 
