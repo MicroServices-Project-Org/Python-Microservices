@@ -125,9 +125,20 @@ Client → POST /api/orders
 | `GET` | `/api/orders` | Get all orders |
 | `GET` | `/api/orders/{order_id}` | Get order by ID |
 | `GET` | `/api/orders/user/{email}` | Get orders by customer email |
-| `PATCH` | `/api/orders/{order_id}/status` | Update order status |
+| `PATCH` | `/api/orders/{order_id}/status` | Update order status (see below) |
 | `PATCH` | `/api/orders/{order_id}/cancel` | Cancel an order |
 | `GET` | `/health` | Health check |
+
+### Changing an order's status
+
+| From | Can change to |
+|---|---|
+| `PENDING` | nothing: it is confirmed or cancelled automatically |
+| `CONFIRMED` | `SHIPPED`, `CANCELLED` |
+| `SHIPPED` | `DELIVERED` |
+| `DELIVERED`, `CANCELLED` | nothing: these are final |
+
+Any other change returns 400. Setting `CANCELLED` through `/status` does the same as `/cancel`: it publishes `order-cancelled`, so inventory gives the stock back. Repeating the current status through `/status` returns 200 and changes nothing, while cancelling twice through `/cancel` returns 400.
 
 ### Repeating an order safely
 

@@ -354,18 +354,6 @@ async def test_cancel_pending_order_raises_400():
     assert exc.value.status_code == 400
     db.add.assert_not_called()  # its stock may not be reserved, so nothing may restock it
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("current,new", [
-    (OrderStatus.PENDING, OrderStatus.SHIPPED), (OrderStatus.CONFIRMED, OrderStatus.PENDING),
-])
-async def test_update_status_cannot_enter_or_leave_pending(current, new):
-    order = make_mock_order(status=current)
-    with pytest.raises(HTTPException) as exc:
-        await update_order_status(str(uuid4()), OrderStatusUpdate(status=new), db_returning(order))
-    assert exc.value.status_code == 400
-    assert order.status == current
-
-
 # ─── get_order ───────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
@@ -573,3 +561,67 @@ async def test_cancel_order_not_found_raises_404():
     with pytest.raises(HTTPException) as exc:
         await cancel_order(str(uuid4()), db)
     assert exc.value.status_code == 404
+
+
+# ─── Status changes: which are allowed, and what they publish (#17) ──────────
+
+ALLOWED = {
+    (OrderStatus.CONFIRMED, OrderStatus.SHIPPED),
+    (OrderStatus.CONFIRMED, OrderStatus.CANCELLED),
+    (OrderStatus.SHIPPED, OrderStatus.DELIVERED),
+}
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current,new", [
+    (a, b) for a in OrderStatus for b in OrderStatus if a != b and (a, b) not in ALLOWED
+])
+async def test_update_status_rejects_invalid_change(current, new):
+    order = make_mock_order(status=current)
+    db = db_returning(order)
+    with pytest.raises(HTTPException) as exc:
+        await update_order_status(str(uuid4()), OrderStatusUpdate(status=new), db)
+    assert exc.value.status_code == 400
+    assert order.status == current
+    db.add.assert_not_called()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current,new", sorted(ALLOWED))
+async def test_update_status_allows_valid_change(current, new):
+    db = db_returning(make_mock_order(status=current))
+    result = await update_order_status(str(uuid4()), OrderStatusUpdate(status=new), db)
+    assert result.status == new
+    db.commit.assert_awaited_once()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current", list(OrderStatus))
+async def test_update_status_to_same_status_changes_nothing(current):
+    db = db_returning(make_mock_order(status=current))
+    result = await update_order_status(str(uuid4()), OrderStatusUpdate(status=current), db)
+    assert result.status == current
+    db.add.assert_not_called()  # repeating CANCELLED must not publish a second event
+
+@pytest.mark.asyncio
+async def test_both_ways_of_cancelling_publish_one_order_cancelled_event():
+    for cancel in (
+        lambda db: cancel_order(str(uuid4()), db),
+        lambda db: update_order_status(str(uuid4()), OrderStatusUpdate(status=OrderStatus.CANCELLED), db),
+    ):
+        order = make_mock_order(status=OrderStatus.CONFIRMED)
+        db = db_returning(order)
+        await cancel(db)
+        [event] = added(db, Outbox)
+        assert event.topic == "order-cancelled"
+        payload = json.loads(event.event_payload)
+        assert payload["order_number"] == order.order_number
+        assert [i["quantity"] for i in payload["items"]] == [i.quantity for i in order.items]
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [
+    lambda db: cancel_order(str(uuid4()), db),
+    lambda db: update_order_status(str(uuid4()), OrderStatusUpdate(status=OrderStatus.SHIPPED), db),
+])
+async def test_status_changes_lock_the_order_row(change):
+    # Without the lock, a cancel and a ship at the same time both succeed
+    db = db_returning(make_mock_order(status=OrderStatus.CONFIRMED))
+    await change(db)
+    assert "FOR UPDATE" in str(db.execute.await_args_list[0].args[0])
