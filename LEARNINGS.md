@@ -123,7 +123,7 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Q: How do you invalidate many cache keys at once?** Put a version number in the key and increase it. Old entries are never read again and expire on their own.
 
-## 15. State machines: one place to change status (#17)
+## 15. State machines: one place to change status (#17, PR #47)
 
 - **Problem:** two endpoints could cancel an order, but only `/cancel` published the event that gives the stock back. `/status` also accepted impossible changes, such as `CANCELLED` back to `CONFIRMED`.
 - **Also found:** neither endpoint locked the order. When a cancel and a ship arrived together, both succeeded in 15 out of 15 tries, so an order could be shipped and have its stock given back.
@@ -168,7 +168,7 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 | 14 | Simultaneous orders could oversell the last item | #44 | 1 |
 | 15 | Orders were confirmed even when the stock reduction failed | #45 | 2 |
 | 16 | A slow order could still go through after a gateway timeout, so trying again created a second order | #46 | 3, 4 |
-| 17 | Setting an order's status to `CANCELLED` didn't restock, and invalid status changes were accepted | TBD | 15 |
+| 17 | Setting an order's status to `CANCELLED` didn't restock, and invalid status changes were accepted | #47 | 15 |
 | — | Keycloak healthcheck never passed | #26 | 16 |
 | — | Groq retired the default model | #29 | 16 |
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
