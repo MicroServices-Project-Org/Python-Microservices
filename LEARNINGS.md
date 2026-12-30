@@ -176,6 +176,7 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 ## 19. Smaller lessons
 
+- **Python buffers its output in containers (PR TBD):** `print()` output didn't show in `docker logs`, because Python holds it back when it isn't writing to a terminal. Set `PYTHONUNBUFFERED=1`, or the last lines before a crash can be lost. Request lines were missing too, but for another reason: our logging setup turns them off. One symptom can have two causes, so test again after the fix.
 - **Test with realistic input (#7):** autocomplete returned 500 for any query with a space, such as `iPhone 15`.
 - **Docs and code drift apart (#1, #3, #4, #13):** the docs described a cache, an LLM provider, and low-stock alerts that didn't exist. Build the feature or delete the claim.
 - **External services change (PR #29):** Groq retired our default model, and every call failed with a 404. Make such values configurable, and write down how to replace them.
@@ -215,5 +216,6 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
 | — | In Kubernetes, all clients shared one gateway rate limit | #49 | 16 |
 | — | The first `k8s/deploy.sh` could time out, because the Traefik chart ignored `service.type` | #49 | 16 |
+| — | `print()` output of the Python services reached `docker logs` late or never | TBD | 19 |
 
 Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), the Kubernetes core (#43), and Keycloak in Kubernetes (#50).

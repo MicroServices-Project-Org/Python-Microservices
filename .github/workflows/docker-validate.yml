@@ -141,6 +141,15 @@ jobs:
           failure-threshold: warning
           ignore: DL3008  # ignore "pin versions in apt-get" for dev images
 
+      - name: Python images don't buffer their output
+        # Without PYTHONUNBUFFERED, print() output reaches `docker logs` late, or never after a crash
+        run: |
+          missing=$(grep -l '^FROM python:' */Dockerfile | xargs grep -L '^ENV PYTHONUNBUFFERED=1$' || true)
+          if [ -n "$missing" ]; then
+            echo "::error::ENV PYTHONUNBUFFERED=1 missing in: $missing"
+            exit 1
+          fi
+
   # ─────────────────────────────────────────────
   # JOB 3 — Validate config files exist
   # Ensures all required docker/ config files
