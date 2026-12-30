@@ -43,6 +43,10 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Q: A release arrives before the delayed reservation?** The release leaves a marker, so the late reservation gets a 409. An advisory lock per order stops the two from overlapping.
 
+**Q: Inventory times out. Why cancel the order later instead of confirming it?** The customer was already told it couldn't be confirmed, and may have bought elsewhere, so cancelling is the safe choice. The cost: they wait about 2 minutes for a final answer, then must order again with a new key. The alternative is to return `202 Accepted` straight away and confirm in the background. That is smoother for the customer, but the client must handle a "processing" state.
+
+**Q: When should a client use a new key?** Only after a final answer, such as "was cancelled". While the first order is still pending, a new key counts as a new order, so stock could be reserved twice for a while.
+
 ## 4. Timeouts must shrink as you go deeper (#16, PR #46)
 
 - **Problem:** the gateway waited 10s, but order-service could spend about 50s retrying behind it.
