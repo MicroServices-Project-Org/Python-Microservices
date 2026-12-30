@@ -2,7 +2,7 @@
 
 What broke in this project, why, and how it was fixed, with questions to practise for interviews. Try answering each question before reading the answer.
 
-The numbers come from local tests on one machine, not production traffic. Issue numbers (#1 to #17) are listed in the table at the end. Open work is in `KNOWN_ISSUES.md`.
+The numbers come from local tests on one machine, not production traffic. Issue numbers (#1 to #18) are listed in the table at the end. Open work is in `KNOWN_ISSUES.md`.
 
 ## 1. Lost updates: overselling the last item (#14, PR #44)
 
@@ -161,7 +161,20 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Also learned:** a starved machine looks like a broken setup. Keycloak took minutes to start and requests timed out next to the Compose stack, but it started in 26 seconds with enough memory. Check memory and swapping before changing the config.
 
-## 18. Smaller lessons
+## 18. Replacing a pod without losing requests (#18)
+
+- **Problem:** during a rollout, about one second of requests to the gateway failed with a 502 or got no answer.
+- **Cause:** when Kubernetes stops a pod, it tells the pod to exit and tells everyone else to stop using it at the same time. The gateway exited before Traefik had heard.
+- **Fix:** a `preStop` delay keeps the old pod serving for 5 more seconds.
+- **Evidence:** over 3 rollouts before the fix, 126 of 2,134 requests failed. Over 8 rollouts after it, 0 of 4,665 did.
+
+**Q: The new pod was ready before the old one stopped. Why did requests still fail?** A readiness probe protects the start of a pod's life, not the end. The end needs a delay, and an app that finishes its open requests when told to stop.
+
+**Q: Why did only the gateway need it?** Traefik keeps its own list of pod addresses and was slow to update it. Calls inside the cluster go through a Service, whose rules changed fast enough that product-service lost nothing in the same test.
+
+**Also learned:** a request every half second barely showed the problem. About 40 a second made it obvious, on a machine with nothing else running.
+
+## 19. Smaller lessons
 
 - **Test with realistic input (#7):** autocomplete returned 500 for any query with a space, such as `iPhone 15`.
 - **Docs and code drift apart (#1, #3, #4, #13):** the docs described a cache, an LLM provider, and low-stock alerts that didn't exist. Build the feature or delete the claim.
@@ -179,25 +192,26 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 
 | # | Issue | PR | Lesson |
 |---|---|---|---|
-| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 18 |
+| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 19 |
 | 2 | Duplicate reconcile job in Search Service ran every sync twice | #25 | |
-| 3 | Broken links in the README's "Service Documentation" table | #24 | 18 |
-| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 18 |
+| 3 | Broken links in the README's "Service Documentation" table | #24 | 19 |
+| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 19 |
 | 5 | Unit tests read the developer's local `.env` | #27 | 13 |
 | 6 | Order `/cancel` and `/status` always returned 500, and cancelling twice queued a second event | #31 | 12 |
-| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 18 |
+| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 19 |
 | 8 | Kafka outages flooded logs, silently killed consumers, and stopped product-service from starting | #33 | 10 |
 | 9 | Unit tests wrote fake errors into the real service logs, which went to Loki | #35 | 13 |
-| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 18 |
+| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 19 |
 | 11 | Cancelling an order didn't restock inventory | #38 | 11 |
 | 12 | AI recommendations could include the product you asked about | #37 | 14 |
-| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 18 |
+| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 19 |
 | 14 | Simultaneous orders could oversell the last item | #44 | 1 |
 | 15 | Orders were confirmed even when the stock reduction failed | #45 | 2 |
 | 16 | A slow order could still go through after a gateway timeout, so trying again created a second order | #46 | 3, 4 |
 | 17 | Setting an order's status to `CANCELLED` didn't restock, and invalid status changes were accepted | #47 | 15 |
-| — | Keycloak healthcheck never passed | #26 | 18 |
-| — | Groq retired the default model | #29 | 18 |
+| 18 | Requests failed for about a second while the gateway pod was replaced in Kubernetes | TBD | 18 |
+| — | Keycloak healthcheck never passed | #26 | 19 |
+| — | Groq retired the default model | #29 | 19 |
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
 | — | In Kubernetes, all clients shared one gateway rate limit | #49 | 16 |
 | — | The first `k8s/deploy.sh` could time out, because the Traefik chart ignored `service.type` | #49 | 16 |
