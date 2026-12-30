@@ -188,7 +188,7 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 | — | Keycloak healthcheck never passed | #26 | 17 |
 | — | Groq retired the default model | #29 | 17 |
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
-| — | In Kubernetes, all clients shared one gateway rate limit | TBD | 16 |
-| — | The first `k8s/deploy.sh` could time out, because the Traefik chart ignored `service.type` | TBD | 16 |
+| — | In Kubernetes, all clients shared one gateway rate limit | #49 | 16 |
+| — | The first `k8s/deploy.sh` could time out, because the Traefik chart ignored `service.type` | #49 | 16 |
 
 Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), and the Kubernetes core (#43).
