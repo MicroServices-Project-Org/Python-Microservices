@@ -26,7 +26,7 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
       "serviceAccountsEnabled": false,
-      "redirectUris": ["http://localhost:9000/*"],
+      "redirectUris": ["http://localhost:9000/*", "http://localhost:8080/*"],
       "webOrigins": ["http://localhost:9000", "+"],
       "protocol": "openid-connect",
       "fullScopeAllowed": true,

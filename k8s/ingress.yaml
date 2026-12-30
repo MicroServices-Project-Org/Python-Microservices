@@ -1,4 +1,5 @@
-# All external traffic goes through the API gateway, same as port 9000 in compose.
+# All external traffic goes through the API gateway, same as port 9000 in compose,
+# except Keycloak's login endpoints and the assets of its login pages.
 # Served by Traefik at http://localhost:8080 (kind-config.yaml maps the NodePort).
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -9,6 +10,16 @@ spec:
   rules:
     - http:
         paths:
+          - path: /realms
+            pathType: Prefix
+            backend: &keycloak
+              service:
+                name: keycloak
+                port:
+                  number: 8080
+          - path: /resources
+            pathType: Prefix
+            backend: *keycloak
           - path: /
             pathType: Prefix
             backend:

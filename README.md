@@ -955,7 +955,7 @@ Phase 9 ✅ CI/CD
   └── Branch protection on main requires all checks to pass
 
 Future / nice-to-have (infra roadmap in KNOWN_ISSUES.md):
-  - Kubernetes: core services on kind done (k8s/); observability + Keycloak next, then Helm, HPAs, EKS
+  - Kubernetes: core services and Keycloak on kind done (k8s/); observability next, then Helm, HPAs, EKS
   - Docker image builds in CI → push to ghcr.io
   - Alertmanager + Slack/email routing on metric thresholds
 ```

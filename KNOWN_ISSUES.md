@@ -2,12 +2,17 @@
 
 Only work that still needs doing. Fixed issues and what we learned from them are in [`LEARNINGS.md`](LEARNINGS.md).
 
-- **Adding a bug:** reproduce it first. The next issue number is **18**; numbers are never reused.
+- **Adding a bug:** reproduce it first. The next issue number is **19**; numbers are never reused.
 - **Fixing one:** remove it from here, and add a row with the PR number (and a lesson, if there is one) to `LEARNINGS.md`.
 
 # Bugs
 
-None known.
+## 18. Some requests hang while the gateway pod is replaced in Kubernetes
+
+During a rollout (e.g. a second `deploy.sh`), Traefik can keep sending requests to the old pod for about a second after it has stopped. Those requests hang.
+
+- **Reproduced (2026-12-30):** with a request every 0.5s during a rollout on kind, 1 or 2 got no answer within 12s. It also happens without the gateway's NetworkPolicy.
+- **Likely fix (not confirmed):** keep the old pod running a few seconds longer with a `preStop` sleep. Measure it with the Compose stack stopped, because a busy machine hides the result. The other services probably need it too.
 
 # Roadmap
 
@@ -16,7 +21,6 @@ In order: 5 and 6 need 4, and 7 needs 5.
 ## TODO 4. Kubernetes on kind (core done in #43)
 
 - [ ] **Observability:** Tempo (then drop `OTEL_SDK_DISABLED` and `MANAGEMENT_TRACING_ENABLED=false`), Prometheus with pod discovery, Loki + Promtail reading pod stdout, and Grafana.
-- [ ] **Keycloak**, so `AUTH_ENABLED=true` works in the cluster. Serve it through the ingress, because clients and the gateway must see the same issuer URL.
 
 ## TODO 5. Helm chart
 

@@ -1,0 +1,81 @@
+# Login server. Clients reach it through the Ingress at http://localhost:8080/realms/...
+# Same image and dev mode as compose: not for production (see KNOWN_ISSUES TODO 7).
+# The realm comes from ConfigMap keycloak-realm, made by deploy.sh from
+# docker/keycloak/realm-export.json. It is only imported if the realm doesn't exist yet.
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+spec:
+  selector: {app: keycloak}
+  ports:
+    - port: 8080
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: keycloak
+spec:
+  serviceName: keycloak
+  replicas: 1
+  selector:
+    matchLabels: {app: keycloak}
+  template:
+    metadata:
+      labels: {app: keycloak}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000   # the image's user, so it can write to the volume
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:24.0
+          args: ["start-dev", "--import-realm"]
+          ports:
+            - containerPort: 8080
+          env:
+            - name: KEYCLOAK_ADMIN
+              valueFrom: {secretKeyRef: {name: app-secrets, key: KEYCLOAK_ADMIN}}
+            - name: KEYCLOAK_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: app-secrets, key: KEYCLOAK_ADMIN_PASSWORD}}
+            - name: KC_DB
+              value: dev-file
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            # The issuer in every token. Must equal KEYCLOAK_URL in apps/api-gateway.yaml
+            - name: KC_HOSTNAME_URL
+              value: http://localhost:8080
+            # The admin console isn't on the Ingress: use a port-forward (see README.md)
+            - name: KC_HOSTNAME_ADMIN_URL
+              value: http://localhost:8081
+          startupProbe:   # up to 10 minutes: it rebuilds itself on every start, which is slow on a busy machine
+            httpGet: {path: /health/ready, port: 8080}
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /health/ready, port: 8080}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health/live, port: 8080}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1Gi}   # the JVM sizes its heap from this
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: data
+              mountPath: /opt/keycloak/data
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+      volumes:
+        - name: realm
+          configMap:
+            name: keycloak-realm
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: {storage: 1Gi}
