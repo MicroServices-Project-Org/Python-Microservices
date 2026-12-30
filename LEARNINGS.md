@@ -161,7 +161,7 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Also learned:** a starved machine looks like a broken setup. Keycloak took minutes to start and requests timed out next to the Compose stack, but it started in 26 seconds with enough memory. Check memory and swapping before changing the config.
 
-## 18. Replacing a pod without losing requests (#18)
+## 18. Replacing a pod without losing requests (#18, PR #51)
 
 - **Problem:** during a rollout, about one second of requests to the gateway failed with a 502 or got no answer.
 - **Cause:** when Kubernetes stops a pod, it tells the pod to exit and tells everyone else to stop using it at the same time. The gateway exited before Traefik had heard.
@@ -209,7 +209,7 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 | 15 | Orders were confirmed even when the stock reduction failed | #45 | 2 |
 | 16 | A slow order could still go through after a gateway timeout, so trying again created a second order | #46 | 3, 4 |
 | 17 | Setting an order's status to `CANCELLED` didn't restock, and invalid status changes were accepted | #47 | 15 |
-| 18 | Requests failed for about a second while the gateway pod was replaced in Kubernetes | TBD | 18 |
+| 18 | Requests failed for about a second while the gateway pod was replaced in Kubernetes | #51 | 18 |
 | — | Keycloak healthcheck never passed | #26 | 19 |
 | — | Groq retired the default model | #29 | 19 |
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
