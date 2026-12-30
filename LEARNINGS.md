@@ -150,7 +150,7 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Also found:** the Helm chart silently ignored `service.type`, so Helm waited for a load balancer that never came. Check what a chart actually renders with `helm template`.
 
-## 17. One login server, two addresses (Keycloak in Kubernetes)
+## 17. One login server, two addresses (Keycloak in Kubernetes, PR #50)
 
 - **Problem:** a token contains the address of the server that issued it, and the gateway checks it. Clients reach Keycloak at `http://localhost:8080`, but inside the gateway's pod, `localhost` is the pod itself.
 - **Fix:** give Keycloak a fixed public address (`KC_HOSTNAME_URL`), serve it through the same ingress as the gateway, and let the gateway fetch the signing keys from the in-cluster address.
@@ -202,4 +202,4 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 | — | In Kubernetes, all clients shared one gateway rate limit | #49 | 16 |
 | — | The first `k8s/deploy.sh` could time out, because the Traefik chart ignored `service.type` | #49 | 16 |
 
-Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), the Kubernetes core (#43), and Keycloak in Kubernetes (TBD).
+Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), the Kubernetes core (#43), and Keycloak in Kubernetes (#50).
