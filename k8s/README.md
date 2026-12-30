@@ -40,7 +40,12 @@ To add an API key, edit `k8s/secrets.env` (for example `GROQ_API_KEY=...`) and r
 - **`enableServiceLinks: false` on every Pod.** Otherwise Kubernetes injects variables like `REDIS_PORT=tcp://10.96.x.x:6379` for each Service, which break `Settings` (it expects an int) and the Confluent Kafka image (it turns every `KAFKA_*` variable into broker config). CI checks for this.
 - **Auth is off** (`AUTH_ENABLED` defaults to `false`) because Keycloak isn't deployed.
 - **Tracing is off** (`OTEL_SDK_DISABLED=true`, `MANAGEMENT_TRACING_ENABLED=false`) until Tempo is deployed. Logs go to stdout (`kubectl logs`); the file handler writes to `/tmp/logs` in the container.
-- **The gateway's rate limit is shared by all clients.** Requests reach it from Traefik's pod IP, and slowapi keys on the client address.
+- **The gateway's rate limit is per client address.** This needs three settings to work together:
+  - `externalTrafficPolicy: Local` on Traefik's Service, so Traefik sees the client's address and not the node's.
+  - `FORWARDED_ALLOW_IPS` on the gateway, so uvicorn reads that address from `X-Forwarded-For`. It is kind's pod range; change it if your cluster uses another one.
+  - The `api-gateway` NetworkPolicy, so only Traefik can connect to the gateway and other pods can't fake the header. Anything else that needs direct access, such as Prometheus, must be added to it.
+
+  Requests from your own machine still share one limit, because Docker forwards them all from a single address.
 - Data lives in PVCs (kind's `standard` local-path StorageClass), so it survives pod restarts and re-deploys. `kind delete cluster --name ecommerce` deletes it. The cluster doesn't share data with the Compose volumes.
 - Pods wait for their database with an init container (`busybox`), and services retry Kafka on their own, so start-up order doesn't matter.
 

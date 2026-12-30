@@ -43,6 +43,10 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Q: A release arrives before the delayed reservation?** The release leaves a marker, so the late reservation gets a 409. An advisory lock per order stops the two from overlapping.
 
+**Q: Inventory times out. Why cancel the order later instead of confirming it?** The customer was already told it couldn't be confirmed, and may have bought elsewhere, so cancelling is the safe choice. The cost: they wait about 2 minutes for a final answer, then must order again with a new key. The alternative is to return `202 Accepted` straight away and confirm in the background. That is smoother for the customer, but the client must handle a "processing" state.
+
+**Q: When should a client use a new key?** Only after a final answer, such as "was cancelled". While the first order is still pending, a new key counts as a new order, so stock could be reserved twice for a while.
+
 ## 4. Timeouts must shrink as you go deeper (#16, PR #46)
 
 - **Problem:** the gateway waited 10s, but order-service could spend about 50s retrying behind it.
@@ -134,7 +138,19 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Q: Why a lock here, but a single UPDATE for stock?** Cancelling also writes an event that needs the order's items, so there is more to do than one statement. `UPDATE ... WHERE status = 'CONFIRMED'` followed by the event, in one transaction, would also work.
 
-## 16. Smaller lessons
+## 16. Finding the real client behind a proxy (PR #49)
+
+- **Problem:** in Kubernetes, one client could use up the gateway's rate limit for everyone, because every request seemed to come from the ingress (Traefik).
+- **Fix:** three settings, each needed for a different reason: keep the client's address on the way into the cluster (`externalTrafficPolicy: Local`), read it from `X-Forwarded-For` on the gateway, and let only the ingress reach the gateway (NetworkPolicy).
+- **Evidence:** client A sent 20 requests against a limit of 15. Before, client B's first request was blocked. Reading the header alone changed nothing, because Kubernetes had already replaced the address.
+
+**Q: Why not just trust `X-Forwarded-For`?** Any client can send it. Trust it only from your own proxy, and use the last address that isn't one of your proxies.
+
+**Q: What does `externalTrafficPolicy: Local` cost?** Only nodes running an ingress pod accept traffic, so load can be uneven. Run the ingress on several nodes.
+
+**Also found:** the Helm chart silently ignored `service.type`, so Helm waited for a load balancer that never came. Check what a chart actually renders with `helm template`.
+
+## 17. Smaller lessons
 
 - **Test with realistic input (#7):** autocomplete returned 500 for any query with a space, such as `iPhone 15`.
 - **Docs and code drift apart (#1, #3, #4, #13):** the docs described a cache, an LLM provider, and low-stock alerts that didn't exist. Build the feature or delete the claim.
@@ -152,25 +168,27 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 
 | # | Issue | PR | Lesson |
 |---|---|---|---|
-| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 16 |
+| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 17 |
 | 2 | Duplicate reconcile job in Search Service ran every sync twice | #25 | |
-| 3 | Broken links in the README's "Service Documentation" table | #24 | 16 |
-| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 16 |
+| 3 | Broken links in the README's "Service Documentation" table | #24 | 17 |
+| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 17 |
 | 5 | Unit tests read the developer's local `.env` | #27 | 13 |
 | 6 | Order `/cancel` and `/status` always returned 500, and cancelling twice queued a second event | #31 | 12 |
-| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 16 |
+| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 17 |
 | 8 | Kafka outages flooded logs, silently killed consumers, and stopped product-service from starting | #33 | 10 |
 | 9 | Unit tests wrote fake errors into the real service logs, which went to Loki | #35 | 13 |
-| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 16 |
+| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 17 |
 | 11 | Cancelling an order didn't restock inventory | #38 | 11 |
 | 12 | AI recommendations could include the product you asked about | #37 | 14 |
-| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 16 |
+| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 17 |
 | 14 | Simultaneous orders could oversell the last item | #44 | 1 |
 | 15 | Orders were confirmed even when the stock reduction failed | #45 | 2 |
 | 16 | A slow order could still go through after a gateway timeout, so trying again created a second order | #46 | 3, 4 |
 | 17 | Setting an order's status to `CANCELLED` didn't restock, and invalid status changes were accepted | #47 | 15 |
-| — | Keycloak healthcheck never passed | #26 | 16 |
-| — | Groq retired the default model | #29 | 16 |
+| — | Keycloak healthcheck never passed | #26 | 17 |
+| — | Groq retired the default model | #29 | 17 |
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
+| — | In Kubernetes, all clients shared one gateway rate limit | #49 | 16 |
+| — | The first `k8s/deploy.sh` could time out, because the Traefik chart ignored `service.type` | #49 | 16 |
 
 Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), and the Kubernetes core (#43).

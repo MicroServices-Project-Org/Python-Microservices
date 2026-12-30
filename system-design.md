@@ -462,6 +462,10 @@ write_timeout    = 3s   # time to send request body
 pool_timeout     = 5s   # time to wait for a connection from pool
 ```
 
+### When Inventory Times Out
+
+The order stays `PENDING`, and a background job cancels it after about 2 minutes instead of confirming it, because the customer was already told it couldn't be confirmed. Returning `202 Accepted` and confirming in the background would be smoother, but every client would then need to handle a "processing" state.
+
 ---
 
 ## 9. TESTING STRATEGY

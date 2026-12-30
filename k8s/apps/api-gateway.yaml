@@ -29,6 +29,12 @@ spec:
             - containerPort: 9000
           envFrom:
             - configMapRef: {name: app-config}
+          env:
+            # Requests come from Traefik's pod, so uvicorn takes the client address (the rate limit
+            # key) from X-Forwarded-For. It trusts that header only from the pod network (kind's
+            # default range), and the NetworkPolicy below lets no pod but Traefik connect.
+            - name: FORWARDED_ALLOW_IPS
+              value: 10.244.0.0/16
           readinessProbe:
             httpGet: {path: /health, port: 9000}
             periodSeconds: 10
@@ -40,3 +46,20 @@ spec:
             requests: {cpu: 50m, memory: 128Mi}
           securityContext:
             allowPrivilegeEscalation: false
+---
+# Without this, any pod could send a fake X-Forwarded-For and avoid its rate limit.
+# Health probes come from the node and still work.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-gateway
+spec:
+  podSelector:
+    matchLabels: {app: api-gateway}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: traefik}
+      ports:
+        - port: 9000
