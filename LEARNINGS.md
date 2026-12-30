@@ -138,7 +138,7 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Q: Why a lock here, but a single UPDATE for stock?** Cancelling also writes an event that needs the order's items, so there is more to do than one statement. `UPDATE ... WHERE status = 'CONFIRMED'` followed by the event, in one transaction, would also work.
 
-## 16. Finding the real client behind a proxy
+## 16. Finding the real client behind a proxy (PR #49)
 
 - **Problem:** in Kubernetes, one client could use up the gateway's rate limit for everyone, because every request seemed to come from the ingress (Traefik).
 - **Fix:** three settings, each needed for a different reason: keep the client's address on the way into the cluster (`externalTrafficPolicy: Local`), read it from `X-Forwarded-For` on the gateway, and let only the ingress reach the gateway (NetworkPolicy).
