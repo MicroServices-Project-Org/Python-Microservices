@@ -10,6 +10,7 @@ resources:
   - infra/redis.yaml
   - infra/elasticsearch.yaml
   - infra/kafka.yaml
+  - infra/keycloak.yaml
   - apps/api-gateway.yaml
   - apps/product-service.yaml
   - apps/order-service.yaml

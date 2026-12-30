@@ -37,12 +37,23 @@ if [ -z "${SKIP_BUILD:-}" ]; then
   done
 fi
 
-echo "── Secret and Postgres init script"
+echo "── Secret, Postgres init script, and Keycloak realm"
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 [ -f k8s/secrets.env ] || { cp k8s/secrets.env.example k8s/secrets.env; echo "   created k8s/secrets.env from the example (edit it to add API keys)"; }
+# A key added to the example later would be missing from an older secrets.env, and Pods that need it can't start
+while IFS= read -r line; do
+  key=${line%%=*}
+  if ! grep -q "^$key=" k8s/secrets.env; then
+    [ -z "$(tail -c1 k8s/secrets.env)" ] || echo >> k8s/secrets.env   # last line had no newline
+    echo "$line" >> k8s/secrets.env
+    echo "   added missing key $key to k8s/secrets.env (default from the example)"
+  fi
+done < <(grep -E '^[A-Z_]+=' k8s/secrets.env.example)
 kubectl -n "$NS" create secret generic app-secrets --from-env-file=k8s/secrets.env \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$NS" create configmap postgres-init --from-file=docker/postgres/init-multiple-dbs.sh \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n "$NS" create configmap keycloak-realm --from-file=docker/keycloak/realm-export.json \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 echo "── Manifests"
@@ -55,8 +66,9 @@ if [ -n "$existing" ]; then
 fi
 
 echo "── Waiting for rollouts"
-for sts in postgres mongodb redis elasticsearch kafka; do
-  kubectl -n "$NS" rollout status "statefulset/$sts" --timeout=300s
+for sts in postgres mongodb redis elasticsearch kafka keycloak; do
+  # Long, because the first run also downloads the images, and Keycloak alone can take minutes to start
+  kubectl -n "$NS" rollout status "statefulset/$sts" --timeout=600s
 done
 for svc in "${SERVICES[@]}"; do
   kubectl -n "$NS" rollout status "deployment/$svc" --timeout=300s

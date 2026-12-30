@@ -150,7 +150,18 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Also found:** the Helm chart silently ignored `service.type`, so Helm waited for a load balancer that never came. Check what a chart actually renders with `helm template`.
 
-## 17. Smaller lessons
+## 17. One login server, two addresses (Keycloak in Kubernetes)
+
+- **Problem:** a token contains the address of the server that issued it, and the gateway checks it. Clients reach Keycloak at `http://localhost:8080`, but inside the gateway's pod, `localhost` is the pod itself.
+- **Fix:** give Keycloak a fixed public address (`KC_HOSTNAME_URL`), serve it through the same ingress as the gateway, and let the gateway fetch the signing keys from the in-cluster address.
+
+**Q: Does the gateway ask Keycloak about every request?** No. It fetches the public keys once, keeps them, and checks each token's signature itself. In a test, a token still worked while Keycloak was restarting. The downside: a token can't be cancelled before it expires, so keep its lifetime short.
+
+**Q: Why check the issuer if the signature is valid?** So a token from another login server is refused. Even another realm on the same Keycloak has its own keys and issuer: its token got a 401.
+
+**Also learned:** a starved machine looks like a broken setup. Keycloak took minutes to start and requests timed out next to the Compose stack, but it started in 26 seconds with enough memory. Check memory and swapping before changing the config.
+
+## 18. Smaller lessons
 
 - **Test with realistic input (#7):** autocomplete returned 500 for any query with a space, such as `iPhone 15`.
 - **Docs and code drift apart (#1, #3, #4, #13):** the docs described a cache, an LLM provider, and low-stock alerts that didn't exist. Build the feature or delete the claim.
@@ -168,27 +179,27 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 
 | # | Issue | PR | Lesson |
 |---|---|---|---|
-| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 17 |
+| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 18 |
 | 2 | Duplicate reconcile job in Search Service ran every sync twice | #25 | |
-| 3 | Broken links in the README's "Service Documentation" table | #24 | 17 |
-| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 17 |
+| 3 | Broken links in the README's "Service Documentation" table | #24 | 18 |
+| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 18 |
 | 5 | Unit tests read the developer's local `.env` | #27 | 13 |
 | 6 | Order `/cancel` and `/status` always returned 500, and cancelling twice queued a second event | #31 | 12 |
-| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 17 |
+| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 18 |
 | 8 | Kafka outages flooded logs, silently killed consumers, and stopped product-service from starting | #33 | 10 |
 | 9 | Unit tests wrote fake errors into the real service logs, which went to Loki | #35 | 13 |
-| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 17 |
+| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 18 |
 | 11 | Cancelling an order didn't restock inventory | #38 | 11 |
 | 12 | AI recommendations could include the product you asked about | #37 | 14 |
-| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 17 |
+| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 18 |
 | 14 | Simultaneous orders could oversell the last item | #44 | 1 |
 | 15 | Orders were confirmed even when the stock reduction failed | #45 | 2 |
 | 16 | A slow order could still go through after a gateway timeout, so trying again created a second order | #46 | 3, 4 |
 | 17 | Setting an order's status to `CANCELLED` didn't restock, and invalid status changes were accepted | #47 | 15 |
-| — | Keycloak healthcheck never passed | #26 | 17 |
-| — | Groq retired the default model | #29 | 17 |
+| — | Keycloak healthcheck never passed | #26 | 18 |
+| — | Groq retired the default model | #29 | 18 |
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
 | — | In Kubernetes, all clients shared one gateway rate limit | #49 | 16 |
 | — | The first `k8s/deploy.sh` could time out, because the Traefik chart ignored `service.type` | #49 | 16 |
 
-Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), and the Kubernetes core (#43).
+Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), the Kubernetes core (#43), and Keycloak in Kubernetes (TBD).

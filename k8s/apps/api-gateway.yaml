@@ -1,4 +1,4 @@
-# Entry point: the Ingress routes all traffic here. Auth is off (no Keycloak in the cluster yet).
+# Entry point: the Ingress routes all traffic here. It checks Keycloak tokens (infra/keycloak.yaml).
 apiVersion: v1
 kind: Service
 metadata:
@@ -30,6 +30,13 @@ spec:
           envFrom:
             - configMapRef: {name: app-config}
           env:
+            - name: AUTH_ENABLED
+              value: "true"
+            # Checked against the token's issuer, so it's the URL clients use, not the in-cluster one
+            - name: KEYCLOAK_URL
+              value: http://localhost:8080
+            - name: KEYCLOAK_INTERNAL_URL   # where the gateway fetches the signing keys
+              value: http://keycloak:8080
             # Requests come from Traefik's pod, so uvicorn takes the client address (the rate limit
             # key) from X-Forwarded-For. It trusts that header only from the pod network (kind's
             # default range), and the NetworkPolicy below lets no pod but Traefik connect.

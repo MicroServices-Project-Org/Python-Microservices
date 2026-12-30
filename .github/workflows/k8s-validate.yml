@@ -6,12 +6,14 @@ on:
     paths:
       - "k8s/**"
       - "docker/postgres/**"
+      - "docker/keycloak/**"
       - ".github/workflows/k8s-validate.yml"
   pull_request:
     branches: ["main", "develop"]
     paths:
       - "k8s/**"
       - "docker/postgres/**"
+      - "docker/keycloak/**"
       - ".github/workflows/k8s-validate.yml"
   workflow_dispatch:
 
