@@ -134,7 +134,7 @@ The gateway translates downstream failures into appropriate HTTP responses:
 | Products, Orders, Inventory | 60 requests/minute | Standard CRUD operations |
 | AI | 15 requests/minute | LLM calls are expensive and have their own rate limits |
 
-Rate limits are applied per client IP via `slowapi`. When exceeded, the gateway returns `429 Too Many Requests` with a `Retry-After` header.
+Rate limits are applied per client IP via `slowapi`. Behind a proxy, set `FORWARDED_ALLOW_IPS` (an environment variable read by uvicorn, not a `Settings` field) to the proxy's address or range, so the client IP is taken from `X-Forwarded-For`. Kubernetes does this in `k8s/apps/api-gateway.yaml`. Never set it to `*` if clients can reach the gateway directly, because they could then fake their address. When exceeded, the gateway returns `429 Too Many Requests` with a `Retry-After` header.
 
 ---
 

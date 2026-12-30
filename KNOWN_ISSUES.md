@@ -17,7 +17,6 @@ In order: 5 and 6 need 4, and 7 needs 5.
 
 - [ ] **Observability:** Tempo (then drop `OTEL_SDK_DISABLED` and `MANAGEMENT_TRACING_ENABLED=false`), Prometheus with pod discovery, Loki + Promtail reading pod stdout, and Grafana.
 - [ ] **Keycloak**, so `AUTH_ENABLED=true` works in the cluster. Serve it through the ingress, because clients and the gateway must see the same issuer URL.
-- [ ] **Rate limiting:** all clients share one limit, because every request comes from Traefik's pod IP. Key on `X-Forwarded-For` (trusting only the ingress), or limit in Traefik.
 
 ## TODO 5. Helm chart
 

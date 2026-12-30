@@ -612,7 +612,7 @@ curl -X POST http://localhost:9000/api/orders \
 
 | Service | Language | Tests | Covers |
 |---|---|---|---|
-| API Gateway | Python | 47 | Routing, proxying, JWT |
+| API Gateway | Python | 50 | Routing, proxying, JWT |
 | Product Service | Python | 22 | CRUD, search, Kafka publishing |
 | Order Service | Python | 136 | Order creation, idempotency keys, stock reservation, unfinished-order cleanup, cancellation, outbox, circuit breaker |
 | Inventory Service | Python | 68 | CRUD, stock check, reduce, restock, order reservations, restock on cancel (Kafka, idempotent) |

@@ -1,7 +1,11 @@
 # Helm values for the Traefik ingress controller (chart traefik/traefik, pinned in deploy.sh).
 # ingress-nginx is archived, so Traefik serves the standard Ingress in ingress.yaml.
 service:
-  type: NodePort
+  spec:   # `type` belongs here: the chart ignores service.type and would create a LoadBalancer
+    type: NodePort
+    # Keep the client's address. The default (Cluster) replaces it with the node's, and then
+    # the gateway's per-client rate limit counts everyone as one client.
+    externalTrafficPolicy: Local
 ports:
   web:
     nodePort: 30080   # mapped to localhost:8080 by kind-config.yaml
