@@ -17,7 +17,7 @@ for tool in docker kind kubectl helm; do
   command -v "$tool" >/dev/null || { echo "missing required tool: $tool" >&2; exit 1; }
 done
 
-if ! kind get clusters | grep -qx "$CLUSTER"; then
+if ! grep -qx "$CLUSTER" <<<"$(kind get clusters)"; then
   kind create cluster --config k8s/kind-config.yaml
 fi
 kubectl config use-context "kind-$CLUSTER" >/dev/null

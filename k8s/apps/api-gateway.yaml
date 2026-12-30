@@ -42,6 +42,11 @@ spec:
             # default range), and the NetworkPolicy below lets no pod but Traefik connect.
             - name: FORWARDED_ALLOW_IPS
               value: 10.244.0.0/16
+          # On a rollout, Traefik keeps sending requests here for about a second after Kubernetes
+          # starts stopping the pod. Stay up for that long, or those requests fail.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
           readinessProbe:
             httpGet: {path: /health, port: 9000}
             periodSeconds: 10
