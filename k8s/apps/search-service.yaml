@@ -18,6 +18,9 @@ spec:
   template:
     metadata:
       labels: {app: search-service}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
     spec:
       enableServiceLinks: false
       initContainers:
@@ -35,7 +38,7 @@ spec:
             - {name: SPRING_KAFKA_BOOTSTRAP_SERVERS, value: kafka:9092}
             - {name: PRODUCT_SERVICE_URL, value: http://product-service:8001}
             - {name: LOG_DIR, value: /tmp/logs}
-            - {name: MANAGEMENT_TRACING_ENABLED, value: "false"}   # no Tempo in the cluster yet
+            - {name: MANAGEMENT_OTLP_TRACING_ENDPOINT, value: http://tempo:4318/v1/traces}
             - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=75"}
           # Spring Boot enables these probe groups on Kubernetes. Liveness leaves out
           # Elasticsearch/Kafka health, so an ES outage doesn't restart the pod.

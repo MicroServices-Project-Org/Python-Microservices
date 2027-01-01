@@ -37,7 +37,7 @@ if [ -z "${SKIP_BUILD:-}" ]; then
   done
 fi
 
-echo "── Secret, Postgres init script, and Keycloak realm"
+echo "── Secret and ConfigMaps"
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 [ -f k8s/secrets.env ] || { cp k8s/secrets.env.example k8s/secrets.env; echo "   created k8s/secrets.env from the example (edit it to add API keys)"; }
 # A key added to the example later would be missing from an older secrets.env, and Pods that need it can't start
@@ -55,6 +55,12 @@ kubectl -n "$NS" create configmap postgres-init --from-file=docker/postgres/init
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$NS" create configmap keycloak-realm --from-file=docker/keycloak/realm-export.json \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n "$NS" create configmap tempo-config --from-file=docker/tempo/tempo-config.yaml \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+for kind in datasources dashboards; do
+  kubectl -n "$NS" create configmap "grafana-$kind" --from-file="docker/grafana/provisioning/$kind/" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+done
 
 echo "── Manifests"
 # Pods read the Secret and images only at startup, so re-runs restart the Deployments.
@@ -66,11 +72,11 @@ if [ -n "$existing" ]; then
 fi
 
 echo "── Waiting for rollouts"
-for sts in postgres mongodb redis elasticsearch kafka keycloak; do
+for sts in postgres mongodb redis elasticsearch kafka keycloak prometheus tempo; do
   # Long, because the first run also downloads the images, and Keycloak alone can take minutes to start
   kubectl -n "$NS" rollout status "statefulset/$sts" --timeout=600s
 done
-for svc in "${SERVICES[@]}"; do
+for svc in "${SERVICES[@]}" grafana; do
   kubectl -n "$NS" rollout status "deployment/$svc" --timeout=300s
 done
 

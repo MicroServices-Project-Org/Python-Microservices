@@ -85,12 +85,12 @@
       },
       "targets": [
         {
-          "expr": "(sum by (service) (rate(http_requests_total{service=~\"$service\", status=~\"5..\"}[5m])) / clamp_min(sum by (service) (rate(http_requests_total{service=~\"$service\"}[5m])), 0.001))",
+          "expr": "((sum by (service) (rate(http_requests_total{service=~\"$service\", status=~\"5..\"}[5m])) or 0 * sum by (service) (rate(http_requests_total{service=~\"$service\"}[5m]))) / clamp_min(sum by (service) (rate(http_requests_total{service=~\"$service\"}[5m])), 0.001))",
           "legendFormat": "{{service}}",
           "refId": "A"
         },
         {
-          "expr": "(sum by (service) (rate(http_server_requests_seconds_count{service=~\"$service\", status=~\"5..\"}[5m])) / clamp_min(sum by (service) (rate(http_server_requests_seconds_count{service=~\"$service\"}[5m])), 0.001))",
+          "expr": "((sum by (service) (rate(http_server_requests_seconds_count{service=~\"$service\", status=~\"5..\"}[5m])) or 0 * sum by (service) (rate(http_server_requests_seconds_count{service=~\"$service\"}[5m]))) / clamp_min(sum by (service) (rate(http_server_requests_seconds_count{service=~\"$service\"}[5m])), 0.001))",
           "legendFormat": "{{service}}",
           "refId": "B"
         }
