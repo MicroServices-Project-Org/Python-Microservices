@@ -176,6 +176,8 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 ## 19. Smaller lessons
 
+- **"No data" is not zero (PR TBD):** the error-rate panel was empty when there were no errors, which looks the same as broken monitoring. In PromQL, `rate()` of a series that doesn't exist returns nothing, so add `or 0 * <total>`.
+- **Let Prometheus find its targets (PR TBD):** pods come and go in Kubernetes, so Prometheus asks its API for pods with a certain annotation instead of using a fixed list.
 - **Python buffers its output in containers (PR #52):** `print()` output didn't show in `docker logs`, because Python holds it back when it isn't writing to a terminal. Set `PYTHONUNBUFFERED=1`, or the last lines before a crash can be lost. Request lines were missing too, but for another reason: our logging setup turns them off. One symptom can have two causes, so test again after the fix.
 - **Test with realistic input (#7):** autocomplete returned 500 for any query with a space, such as `iPhone 15`.
 - **Docs and code drift apart (#1, #3, #4, #13):** the docs described a cache, an LLM provider, and low-stock alerts that didn't exist. Build the feature or delete the claim.
@@ -218,4 +220,4 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 | — | The first `k8s/deploy.sh` could time out, because the Traefik chart ignored `service.type` | #49 | 16 |
 | — | `print()` output of the Python services reached `docker logs` late or never | #52 | 19 |
 
-Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), the Kubernetes core (#43), and Keycloak in Kubernetes (#50).
+Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), the Kubernetes core (#43), Keycloak in Kubernetes (#50), and metrics and traces in Kubernetes (TBD).

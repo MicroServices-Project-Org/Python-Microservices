@@ -2,12 +2,18 @@
 
 Only work that still needs doing. Fixed issues and what we learned from them are in [`LEARNINGS.md`](LEARNINGS.md).
 
-- **Adding a bug:** reproduce it first. The next issue number is **19**; numbers are never reused.
+- **Adding a bug:** reproduce it first. The next issue number is **20**; numbers are never reused.
 - **Fixing one:** remove it from here, and add a row with the PR number (and a lesson, if there is one) to `LEARNINGS.md`.
 
 # Bugs
 
-None known.
+## 19. Any logged-in user can do what only an admin should
+
+The gateway checks that a token is valid, but never looks at its roles (`user`, `admin`).
+
+- **Reproduced (2026-12-30):** `testuser`, who has only the `user` role, created, repriced, and deleted a product, changed stock, listed every customer's orders, and marked someone else's order as `SHIPPED`.
+- **Fix, step 1:** check roles in the gateway. Any logged-in user can browse, search, use the AI, and place orders. Only `admin` can change products or stock, set an order's status, or list all orders.
+- **Fix, step 2:** customers can read and cancel only their own orders. The gateway must first tell order-service who is calling, and order-service must not trust an email sent by the client.
 
 # Roadmap
 
@@ -15,7 +21,7 @@ In order: 5 and 6 need 4, and 7 needs 5.
 
 ## TODO 4. Kubernetes on kind (core done in #43)
 
-- [ ] **Observability:** Tempo (then drop `OTEL_SDK_DISABLED` and `MANAGEMENT_TRACING_ENABLED=false`), Prometheus with pod discovery, Loki + Promtail reading pod stdout, and Grafana.
+- [ ] **Logs:** Loki, and Promtail reading pod stdout.
 
 ## TODO 5. Helm chart
 

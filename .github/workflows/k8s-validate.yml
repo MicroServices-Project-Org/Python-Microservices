@@ -7,6 +7,8 @@ on:
       - "k8s/**"
       - "docker/postgres/**"
       - "docker/keycloak/**"
+      - "docker/tempo/**"
+      - "docker/grafana/**"
       - ".github/workflows/k8s-validate.yml"
   pull_request:
     branches: ["main", "develop"]
@@ -14,6 +16,8 @@ on:
       - "k8s/**"
       - "docker/postgres/**"
       - "docker/keycloak/**"
+      - "docker/tempo/**"
+      - "docker/grafana/**"
       - ".github/workflows/k8s-validate.yml"
   workflow_dispatch:
 

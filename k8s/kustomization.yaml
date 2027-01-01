@@ -11,6 +11,9 @@ resources:
   - infra/elasticsearch.yaml
   - infra/kafka.yaml
   - infra/keycloak.yaml
+  - observability/prometheus.yaml
+  - observability/tempo.yaml
+  - observability/grafana.yaml
   - apps/api-gateway.yaml
   - apps/product-service.yaml
   - apps/order-service.yaml

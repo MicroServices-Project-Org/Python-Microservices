@@ -20,5 +20,4 @@ data:
   SEARCH_SERVICE_URL: http://search-service:8006
   # The file handler needs a writable dir; stdout is the log stream in k8s.
   LOG_DIR: /tmp/logs
-  # No Tempo in the cluster yet, so spans are no-ops instead of failed exports.
-  OTEL_SDK_DISABLED: "true"
+  OTLP_ENDPOINT: http://tempo:4317

@@ -18,6 +18,8 @@ spec:
   template:
     metadata:
       labels: {app: inventory-service}
+      annotations:
+        prometheus.io/scrape: "true"
     spec:
       enableServiceLinks: false   # injected *_PORT=tcp://... vars would break Settings (e.g. REDIS_PORT)
       initContainers:
