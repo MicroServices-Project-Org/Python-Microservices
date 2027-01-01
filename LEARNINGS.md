@@ -174,7 +174,7 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Also learned:** a request every half second barely showed the problem. About 40 a second made it obvious, on a machine with nothing else running.
 
-## 19. Checking who may do what (#19 step 1, PR TBD)
+## 19. Checking who may do what (#19 step 1, PR #54)
 
 - **Problem:** the gateway checked that a token was valid, but not what its owner was allowed to do. Any customer could change prices and stock. Knowing who someone is (authentication) is not the same as knowing what they may do (authorization).
 - **Fix:** a short list of what any logged-in user may call (`api-gateway/app/auth/roles.py`). Everything else needs `admin`, so an endpoint someone forgets to list is closed, not open.
@@ -222,7 +222,7 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 | 16 | A slow order could still go through after a gateway timeout, so trying again created a second order | #46 | 3, 4 |
 | 17 | Setting an order's status to `CANCELLED` didn't restock, and invalid status changes were accepted | #47 | 15 |
 | 18 | Requests failed for about a second while the gateway pod was replaced in Kubernetes | #51 | 18 |
-| 19 | Any logged-in user could do what only an admin should (step 1: roles in the gateway) | TBD | 19 |
+| 19 | Any logged-in user could do what only an admin should (step 1: roles in the gateway) | #54 | 19 |
 | — | Keycloak healthcheck never passed | #26 | 20 |
 | — | Groq retired the default model | #29 | 20 |
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
