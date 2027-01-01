@@ -23,6 +23,9 @@ USERNAME="${USERNAME:-testuser}"
 PASSWORD="${PASSWORD:-testpass}"
 GATEWAY_URL="${GATEWAY_URL:-http://localhost:9000}"
 PROTECTED_PATH="${PROTECTED_PATH:-/api/products}"
+ADMIN_USERNAME="${ADMIN_USERNAME:-adminuser}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-adminpass}"
+ADMIN_PATH="${ADMIN_PATH:-/api/orders}"   # GET needs the admin role
 
 # ─── pretty output ───────────────────────────────────────────────────────────
 RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[1;33m'; NC=$'\033[0m'
@@ -102,6 +105,26 @@ CODE=$(curl -s -o /dev/null -w "%{http_code}" \
   -H "Authorization: Token $TOKEN" \
   "${GATEWAY_URL}${PROTECTED_PATH}")
 assert_eq "$CODE" "401" "GET ${PROTECTED_PATH} without 'Bearer' prefix"
+
+# ─── Step 6: roles ───────────────────────────────────────────────────────────
+step "Step 6: Admin endpoints need the admin role"
+CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+  -H "Authorization: Bearer $TOKEN" \
+  "${GATEWAY_URL}${ADMIN_PATH}")
+assert_eq "$CODE" "403" "GET ${ADMIN_PATH} as ${USERNAME}"
+
+ADMIN_TOKEN=$(curl -fsS -X POST \
+  "${KEYCLOAK_URL}/realms/${REALM}/protocol/openid-connect/token" \
+  -d "grant_type=password" \
+  -d "client_id=${CLIENT_ID}" \
+  -d "username=${ADMIN_USERNAME}" \
+  -d "password=${ADMIN_PASSWORD}" \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])") \
+  || fail "Token request failed for ${ADMIN_USERNAME}"
+CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  "${GATEWAY_URL}${ADMIN_PATH}")
+assert_eq "$CODE" "200" "GET ${ADMIN_PATH} as ${ADMIN_USERNAME}"
 
 echo
 echo "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"

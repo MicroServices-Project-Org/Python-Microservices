@@ -583,7 +583,7 @@ curl -X POST http://localhost:9000/api/orders \
 ```
 1. User logs in via Keycloak → gets JWT access token
 2. Client sends JWT: Authorization: Bearer <token>
-3. API Gateway validates JWT with Keycloak public keys (RS256)
+3. API Gateway validates JWT with Keycloak public keys (RS256) and checks the role (403 if `admin` is needed)
 4. If valid → strips auth header, forwards to downstream service
 5. Services trust requests from Gateway (internal network)
 ```

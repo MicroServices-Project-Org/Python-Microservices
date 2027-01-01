@@ -38,7 +38,8 @@ api-gateway/
 │   ├── config.py                # Settings (service URLs, Keycloak, rate limits)
 │   ├── auth/
 │   │   ├── __init__.py
-│   │   └── keycloak.py          # JWT validation via Keycloak JWKS
+│   │   ├── keycloak.py          # JWT validation via Keycloak JWKS
+│   │   └── roles.py             # Who may call what (user or admin)
 │   └── middleware/
 │       ├── __init__.py
 │       └── rate_limit.py        # slowapi rate limiter
@@ -47,7 +48,8 @@ api-gateway/
 │   └── unit/
 │       ├── __init__.py
 │       ├── test_gateway.py      # 21 tests — routing, proxying, errors
-│       └── test_auth.py         # 9 tests — JWT validation
+│       ├── test_auth.py         # JWT validation
+│       └── test_roles.py        # Role checks
 ├── pytest.ini
 ├── Dockerfile
 ├── requirements.txt
@@ -99,16 +101,29 @@ Client (Browser / Mobile / Postman)
 2. Client sends JWT in Authorization header:
    Authorization: Bearer <token>
 3. Gateway intercepts → validates JWT with Keycloak public keys
-4. If valid → strips auth header, forwards request to target service
-5. If invalid → 401 Unauthorized, request blocked at gateway
-6. If expired → 403 Forbidden
-7. Services trust all requests from Gateway (internal network only)
+4. If invalid → 401 Unauthorized, request blocked at gateway
+5. If expired → 403 Forbidden
+6. If the endpoint needs the admin role and the token doesn't have it → 403 Forbidden
+7. Otherwise → strips auth header, forwards request to target service
+8. Services trust all requests from Gateway (internal network only)
 ```
 
 ### JWT Validation Details
 - Algorithm: RS256 (asymmetric — Keycloak signs, gateway verifies)
 - Keys: Fetched from Keycloak JWKS endpoint, cached in memory
 - Checks: Signature, expiration, audience (must match `KEYCLOAK_CLIENT_ID`), issuer (must match Keycloak realm URL)
+
+### Roles
+Roles come from the token's `realm_access.roles`.
+
+| Who | May |
+|---|---|
+| Any valid token | Read products, inventory, and search; use the AI; place an order; read an order by ID or email; cancel an order |
+| `admin` | Everything, including changing products and stock, setting an order's status, and listing all orders |
+
+`app/auth/roles.py` lists what any valid token may call. **Anything not listed needs `admin`**, so a new customer endpoint must be added there. Customers can still reach each other's orders: see #19 in `KNOWN_ISSUES.md`.
+
+The role is checked on the decoded path, so the gateway encodes the path again before forwarding it, and answers 400 if it contains `.` or `..` segments. Otherwise an encoded path could pass the check as one endpoint and reach another.
 
 ---
 
@@ -123,6 +138,8 @@ The gateway translates downstream failures into appropriate HTTP responses:
 | Downstream returns 4xx/5xx | Forwarded as-is | Same as downstream |
 | Invalid/missing JWT | `Missing or invalid Authorization header` | 401 |
 | Expired JWT | `Token has expired` | 403 |
+| Role missing | `This needs the 'admin' role` | 403 |
+| `.` or `..` in the path | `Invalid path` | 400 |
 | Rate limit exceeded | `Rate limit exceeded` | 429 |
 
 ---
@@ -146,7 +163,7 @@ Rate limits are applied per client IP via `slowapi`. Behind a proxy, set `FORWAR
 | Business logic | Yes | None — pure routing |
 | Kafka | Producer / Consumer | None |
 | External calls | LLM APIs | Downstream microservices |
-| Authentication | Trust gateway | Validates JWT |
+| Authentication | Trust gateway | Validates JWT and checks roles |
 | Rate limiting | None | Per-route limits |
 
 ---
@@ -173,6 +190,13 @@ Rate limits are applied per client IP via `slowapi`. Behind a proxy, set `FORWAR
 | Auth disabled | Returns dev user payload, ignores auth header |
 | Missing header | No header → 401, no Bearer prefix → 401, empty Bearer → 401 |
 | Token validation | Valid token → returns payload, expired → 403, bad audience → 401, bad issuer → 401 |
+
+### `test_roles.py`
+
+| Area | Tests |
+|---|---|
+| Roles | What any user may call, what needs `admin`, unknown endpoints need `admin`, only the realm role counts |
+| Paths | `.` and `..` refused, special characters stay encoded |
 
 ---
 
@@ -272,6 +296,8 @@ curl -X POST http://localhost:8081/realms/microservices/protocol/openid-connect/
   -d "password=testpass" \
   -d "grant_type=password"
 ```
+
+`testuser` has only the `user` role. For admin endpoints, use `adminuser` / `adminpass`. Both users come from `docker/keycloak/realm-export.json`.
 
 ### 6. Enable Auth
 Set `AUTH_ENABLED=true` in `.env` and restart the gateway.

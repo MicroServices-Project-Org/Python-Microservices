@@ -1,4 +1,5 @@
 import logging
+from urllib.parse import quote
 
 import httpx
 from contextlib import asynccontextmanager
@@ -7,7 +8,7 @@ from fastapi.responses import Response
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from app.config import settings
-from app.auth.keycloak import verify_token
+from app.auth.roles import authorize
 from app.middleware.rate_limit import limiter
 from prometheus_fastapi_instrumentator import Instrumentator
 from app.logging_config import setup_logging
@@ -72,7 +73,12 @@ async def _proxy_request(request: Request, service_url: str, path: str) -> Respo
     Forwards the incoming request to the target microservice.
     Preserves method, headers, query params, and body.
     """
-    url = f"{service_url}/api/{path}"
+    # `path` arrives decoded and the role check looked at it in that form. Encode it again so the
+    # backend sees the same path, and refuse dot segments, which httpx would resolve: both
+    # could turn an allowed path into an admin one.
+    if any(segment in (".", "..") for segment in path.split("/")):
+        raise HTTPException(status_code=400, detail="Invalid path")
+    url = f"{service_url}/api/{quote(path)}"
 
     # Forward query parameters
     if request.query_params:
@@ -129,13 +135,13 @@ async def health():
     methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
 )
 @limiter.limit(settings.RATE_LIMIT_DEFAULT)
-async def proxy_products(request: Request, path: str, token: dict = Depends(verify_token)):
+async def proxy_products(request: Request, path: str, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.PRODUCT_SERVICE_URL, f"products/{path}")
 
 
 @app.api_route("/api/products", methods=["GET", "POST"])
 @limiter.limit(settings.RATE_LIMIT_DEFAULT)
-async def proxy_products_root(request: Request, token: dict = Depends(verify_token)):
+async def proxy_products_root(request: Request, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.PRODUCT_SERVICE_URL, "products")
 
 
@@ -145,13 +151,13 @@ async def proxy_products_root(request: Request, token: dict = Depends(verify_tok
     methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
 )
 @limiter.limit(settings.RATE_LIMIT_DEFAULT)
-async def proxy_orders(request: Request, path: str, token: dict = Depends(verify_token)):
+async def proxy_orders(request: Request, path: str, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.ORDER_SERVICE_URL, f"orders/{path}")
 
 
 @app.api_route("/api/orders", methods=["GET", "POST"])
 @limiter.limit(settings.RATE_LIMIT_DEFAULT)
-async def proxy_orders_root(request: Request, token: dict = Depends(verify_token)):
+async def proxy_orders_root(request: Request, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.ORDER_SERVICE_URL, "orders")
 
 
@@ -161,13 +167,13 @@ async def proxy_orders_root(request: Request, token: dict = Depends(verify_token
     methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
 )
 @limiter.limit(settings.RATE_LIMIT_DEFAULT)
-async def proxy_inventory(request: Request, path: str, token: dict = Depends(verify_token)):
+async def proxy_inventory(request: Request, path: str, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.INVENTORY_SERVICE_URL, f"inventory/{path}")
 
 
 @app.api_route("/api/inventory", methods=["GET", "POST"])
 @limiter.limit(settings.RATE_LIMIT_DEFAULT)
-async def proxy_inventory_root(request: Request, token: dict = Depends(verify_token)):
+async def proxy_inventory_root(request: Request, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.INVENTORY_SERVICE_URL, "inventory")
 
 
@@ -177,22 +183,22 @@ async def proxy_inventory_root(request: Request, token: dict = Depends(verify_to
     methods=["GET", "POST"],
 )
 @limiter.limit(settings.RATE_LIMIT_AI)
-async def proxy_ai(request: Request, path: str, token: dict = Depends(verify_token)):
+async def proxy_ai(request: Request, path: str, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.AI_SERVICE_URL, f"ai/{path}")
 
 
 @app.api_route("/api/ai", methods=["GET", "POST"])
 @limiter.limit(settings.RATE_LIMIT_AI)
-async def proxy_ai_root(request: Request, token: dict = Depends(verify_token)):
+async def proxy_ai_root(request: Request, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.AI_SERVICE_URL, "ai")
 
 # Search — standard rate limit
 @app.api_route("/api/search/{path:path}", methods=["GET"])
 @limiter.limit(settings.RATE_LIMIT_DEFAULT)
-async def proxy_search(request: Request, path: str, token: dict = Depends(verify_token)):
+async def proxy_search(request: Request, path: str, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.SEARCH_SERVICE_URL, f"search/{path}")
 
 @app.api_route("/api/search", methods=["GET"])
 @limiter.limit(settings.RATE_LIMIT_DEFAULT)
-async def proxy_search_root(request: Request, token: dict = Depends(verify_token)):
+async def proxy_search_root(request: Request, token: dict = Depends(authorize)):
     return await _proxy_request(request, settings.SEARCH_SERVICE_URL, "search")
