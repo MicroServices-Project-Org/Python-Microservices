@@ -7,13 +7,12 @@ Only work that still needs doing. Fixed issues and what we learned from them are
 
 # Bugs
 
-## 19. Any logged-in user can do what only an admin should
+## 19. Customers can read and cancel each other's orders
 
-The gateway checks that a token is valid, but never looks at its roles (`user`, `admin`).
+Role checks in the gateway were step 1 of this issue and are done. What remains:
 
-- **Reproduced (2026-12-30):** `testuser`, who has only the `user` role, created, repriced, and deleted a product, changed stock, listed every customer's orders, and marked someone else's order as `SHIPPED`.
-- **Fix, step 1:** check roles in the gateway. Any logged-in user can browse, search, use the AI, and place orders. Only `admin` can change products or stock, set an order's status, or list all orders.
-- **Fix, step 2:** customers can read and cancel only their own orders. The gateway must first tell order-service who is calling, and order-service must not trust an email sent by the client.
+- **Reproduced (2027-01-01):** `testuser` read another customer's order by its ID, and listed that customer's orders by email. The cancel endpoint has no owner check either.
+- **Fix:** customers can read and cancel only their own orders. The gateway must first tell order-service who is calling, and order-service must not trust an email sent by the client.
 
 # Roadmap
 

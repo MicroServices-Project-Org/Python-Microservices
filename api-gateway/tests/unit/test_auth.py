@@ -25,7 +25,7 @@ async def test_auth_disabled_returns_dev_user(mock_settings):
     result = await verify_token(request)
     assert result["sub"] == "dev-user"
     assert result["email"] == "dev@example.com"
-    assert "admin" in result["roles"]
+    assert "admin" in result["realm_access"]["roles"]
 
 @pytest.mark.asyncio
 @patch("app.auth.keycloak.settings")

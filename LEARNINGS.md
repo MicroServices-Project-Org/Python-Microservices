@@ -174,7 +174,16 @@ The numbers come from local tests on one machine, not production traffic. Issue 
 
 **Also learned:** a request every half second barely showed the problem. About 40 a second made it obvious, on a machine with nothing else running.
 
-## 19. Smaller lessons
+## 19. Checking who may do what (#19 step 1, PR TBD)
+
+- **Problem:** the gateway checked that a token was valid, but not what its owner was allowed to do. Any customer could change prices and stock. Knowing who someone is (authentication) is not the same as knowing what they may do (authorization).
+- **Fix:** a short list of what any logged-in user may call (`api-gateway/app/auth/roles.py`). Everything else needs `admin`, so an endpoint someone forgets to list is closed, not open.
+
+**Q: Why wasn't checking the role enough?** The gateway decoded the path, checked it, and forwarded it without encoding it again. The backend could then read a different path than the one checked: an encoded `cancel` URL reached the set-status endpoint, and `%2e%2e` (`..`) led to the list of all orders. The gateway now encodes the path again and refuses `..`. Whoever checks a request and whoever acts on it must read it the same way.
+
+**Q: 401 or 403?** 401 means "I don't know who you are", 403 means "I know, and you may not".
+
+## 20. Smaller lessons
 
 - **"No data" is not zero (PR #53):** the error-rate panel was empty when there were no errors, which looks the same as broken monitoring. In PromQL, `rate()` of a series that doesn't exist returns nothing, so add `or 0 * <total>`.
 - **Let Prometheus find its targets (PR #53):** pods come and go in Kubernetes, so Prometheus asks its API for pods with a certain annotation instead of using a fixed list.
@@ -195,29 +204,30 @@ Likely follow-ups: What if the cleanup job crashes? What if inventory is down fo
 
 | # | Issue | PR | Lesson |
 |---|---|---|---|
-| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 19 |
+| 1 | AI Service Redis cache was documented but not implemented | #29 | 14, 20 |
 | 2 | Duplicate reconcile job in Search Service ran every sync twice | #25 | |
-| 3 | Broken links in the README's "Service Documentation" table | #24 | 19 |
-| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 19 |
+| 3 | Broken links in the README's "Service Documentation" table | #24 | 20 |
+| 4 | AI Service defaulted to Gemini instead of Groq, and listed an OpenAI provider that didn't exist | #22 | 20 |
 | 5 | Unit tests read the developer's local `.env` | #27 | 13 |
 | 6 | Order `/cancel` and `/status` always returned 500, and cancelling twice queued a second event | #31 | 12 |
-| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 19 |
+| 7 | Search autocomplete returned 500 for queries containing a space | #32 | 20 |
 | 8 | Kafka outages flooded logs, silently killed consumers, and stopped product-service from starting | #33 | 10 |
 | 9 | Unit tests wrote fake errors into the real service logs, which went to Loki | #35 | 13 |
-| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 19 |
+| 10 | Kafka consumer seemed stuck after an unclean restart (closed, could not reproduce) | #37 | 20 |
 | 11 | Cancelling an order didn't restock inventory | #38 | 11 |
 | 12 | AI recommendations could include the product you asked about | #37 | 14 |
-| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 19 |
+| 13 | Low-stock alerts were documented and consumed, but nothing published them. Feature removed | #39 | 20 |
 | 14 | Simultaneous orders could oversell the last item | #44 | 1 |
 | 15 | Orders were confirmed even when the stock reduction failed | #45 | 2 |
 | 16 | A slow order could still go through after a gateway timeout, so trying again created a second order | #46 | 3, 4 |
 | 17 | Setting an order's status to `CANCELLED` didn't restock, and invalid status changes were accepted | #47 | 15 |
 | 18 | Requests failed for about a second while the gateway pod was replaced in Kubernetes | #51 | 18 |
-| — | Keycloak healthcheck never passed | #26 | 19 |
-| — | Groq retired the default model | #29 | 19 |
+| 19 | Any logged-in user could do what only an admin should (step 1: roles in the gateway) | TBD | 19 |
+| — | Keycloak healthcheck never passed | #26 | 20 |
+| — | Groq retired the default model | #29 | 20 |
 | — | `app/config.py` used the wrong pydantic config type | #30 | |
 | — | In Kubernetes, all clients shared one gateway rate limit | #49 | 16 |
 | — | The first `k8s/deploy.sh` could time out, because the Traefik chart ignored `service.type` | #49 | 16 |
-| — | `print()` output of the Python services reached `docker logs` late or never | #52 | 19 |
+| — | `print()` output of the Python services reached `docker logs` late or never | #52 | 20 |
 
 Finished roadmap items: named volumes (#41), all services in Docker Compose (#40), tracing for the Java search service (#42), the Kubernetes core (#43), Keycloak in Kubernetes (#50), and metrics and traces in Kubernetes (#53).

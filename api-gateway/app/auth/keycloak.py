@@ -25,7 +25,7 @@ async def verify_token(request: Request) -> dict:
     When AUTH_ENABLED=False, returns a dummy payload (development mode).
     """
     if not settings.AUTH_ENABLED:
-        return {"sub": "dev-user", "email": "dev@example.com", "roles": ["admin"]}
+        return {"sub": "dev-user", "email": "dev@example.com", "realm_access": {"roles": ["admin"]}}
 
     # Extract token from Authorization header
     auth_header = request.headers.get("Authorization")
